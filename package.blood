@@ -1,0 +1,5 @@
+Package {
+    name: "bloodwork"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["analyze_access", "analyze_fail2ban", "analyze_certs", "analyze_csv"] }
+}
