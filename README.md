@@ -2,7 +2,7 @@
 
 **A local analysis lab that runs entirely in your browser.** Drop in an access log, a fail2ban log, a bundle of PEM certificates or a CSV file — the parsing and analysis happen inside a WebAssembly module compiled with [Blood](https://github.com/anomalyco/blood). Nothing is uploaded; there is no backend and no telemetry.
 
-**Live:** https://bloodwork.here.now/ · **Repo:** https://github.com/Javierkaiser/bloodwork
+**Live:** https://fierce-hutch-z9t8.here.now/ · **Repo:** https://github.com/Javierkaiser/bloodwork
 
 ## Tools
 
@@ -59,7 +59,7 @@ blood lint
 ./scripts/publish.sh
 ```
 
-Publishes `dist/` to here.now using the API key in `~/.herenow/credentials` and reuses the slug stored in `site/.herenow/state.json`.
+Publishes `dist/` to here.now using the API key in `~/.herenow/credentials` and reuses the slug stored in `.herenow/state.json`.
 
 ## Project layout
 
