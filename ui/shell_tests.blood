@@ -1,0 +1,125 @@
+namespace bloodwork
+
+const SHELL_NOW_MS: i64 = 1798459200000
+
+test "pagina inicial: shell completo y sin resultados" {
+    let s = session_new(SHELL_NOW_MS)
+    let html = page_html(s)
+    assert html.starts_with("<div class=\"bg\" aria-hidden=\"true\"></div>")
+    assert html.contains("<header class=\"top\">")
+    assert html.contains("<nav class=\"tabs\" id=\"tabs\" role=\"tablist\" aria-label=\"Tools\">")
+    assert html.contains("<button class=\"tab is-active\" role=\"tab\" data-act=\"tool\" data-arg=\"access\" aria-selected=\"true\">Access log</button>")
+    assert html.contains("<button class=\"tab\" role=\"tab\" data-act=\"tool\" data-arg=\"fail2ban\" aria-selected=\"false\">Fail2ban</button>")
+    assert html.contains("<button class=\"tab\" role=\"tab\" data-act=\"tool\" data-arg=\"certs\" aria-selected=\"false\">Certificates</button>")
+    assert html.contains("<button class=\"tab\" role=\"tab\" data-act=\"tool\" data-arg=\"csv\" aria-selected=\"false\">CSV</button>")
+    assert html.contains("<h2 id=\"tool-title\">Access log</h2>")
+    assert html.contains("<p id=\"tool-sub\">Apache / Nginx combined format — traffic, statuses, top talkers and a per-minute timeline.</p>")
+    assert html.contains("id=\"btn-sample\" data-act=\"sample\">Load sample</button>")
+    assert html.contains("id=\"btn-paste\" data-act=\"paste:toggle\">Paste text</button>")
+    assert html.contains("<input type=\"file\" id=\"file\" hidden>")
+    assert html.contains("<strong id=\"drop-title\">Drop your access log here</strong>")
+    assert html.contains("<p class=\"hint\" id=\"status-line\">Waiting for a file.</p>")
+    assert html.contains("<section id=\"results\" class=\"results\" hidden></section>")
+    assert !html.contains("paste-box")
+    assert html.contains("<footer class=\"foot\">")
+}
+
+test "cambiar de tool cambia textos y limpia resultados" {
+    let mut_s = session_new(NOW_MS)
+    assert session_apply(mut mut_s, "tool", "certs", "")
+    assert mut_s.tool == "certs"
+    let html = page_html(mut_s.clone())
+    assert html.contains("<h2 id=\"tool-title\">Certificates</h2>")
+    assert html.contains("<strong id=\"drop-title\">Drop PEM certificates here</strong>")
+    assert html.contains("data-arg=\"certs\" aria-selected=\"true\">Certificates</button>")
+    assert html.contains("<button class=\"tab\" role=\"tab\" data-act=\"tool\" data-arg=\"access\" aria-selected=\"false\">Access log</button>")
+    // mismo tool: no re-renderiza
+    assert !session_apply(mut mut_s, "tool", "certs", "")
+}
+
+test "sample analiza y muestra resultados con export" {
+    let mut_s = session_new(NOW_MS)
+    assert session_apply(mut mut_s, "sample", "", "")
+    let html = page_html(mut_s.clone())
+    assert html.contains("<p class=\"hint\" id=\"status-line\">520 lines · ")
+    assert html.contains(" analyzed in ")
+    assert html.contains(" ms · sample data</p>")
+    assert html.contains("<section id=\"results\" class=\"results\"><div class=\"cards\">")
+    assert html.contains("data-act=\"export\" data-export=\"bloodwork-access.json\"")
+    assert html.contains("Download JSON</button>")
+    assert !html.contains("hidden></section>")
+}
+
+test "paste se abre, escribe, analiza y cierra" {
+    let mut_s = session_new(NOW_MS)
+    assert session_apply(mut mut_s, "paste:open", "", "")
+    let html = page_html(mut_s.clone())
+    assert html.contains("<div class=\"paste\" id=\"paste-box\">")
+    assert html.contains("data-act=\"paste:type\" autofocus>")
+    assert html.contains("data-act=\"paste:run\" data-from=\"#paste-input\"")
+    // teclear no re-renderiza, pero guarda el texto
+    assert !session_apply(mut mut_s, "paste:type", "", "1.2.3.4 - - [22/Dec/2026:05:40:10 +0000] \"GET /a HTTP/2.0\" 200 10 \"-\" \"ua\"\n")
+    assert mut_s.paste_text.len() > 10
+    assert session_apply(mut mut_s, "paste:run", "", mut_s.paste_text.clone())
+    let html2 = page_html(mut_s.clone())
+    assert html2.contains("· pasted text</p>")
+    assert html2.contains("<div class=\"cards\">")
+    // el texto pegado sigue en el textarea (escapado)
+    assert html2.contains("GET /a HTTP/2.0&quot;")
+    assert html2.contains("data-act=\"paste:type\">")
+    assert session_apply(mut mut_s, "paste:close", "", "")
+    assert !mut_s.paste_open
+    assert !session_apply(mut mut_s, "paste:close", "", "")
+}
+
+test "paste vacio reporta error sin tocar resultados" {
+    let mut_s = session_new(NOW_MS)
+    assert session_apply(mut mut_s, "sample", "", "")
+    assert session_apply(mut mut_s, "paste:run", "", "   \n")
+    assert mut_s.status == "The file is empty."
+    assert mut_s.status_err
+    let html = page_html(mut_s)
+    assert html.contains("<p class=\"hint err\" id=\"status-line\">The file is empty.</p>")
+    assert html.contains("<section id=\"results\" class=\"results\"><div class=\"cards\">")
+}
+
+test "input de archivo usa el nombre como etiqueta" {
+    let mut_s = session_new(NOW_MS)
+    assert session_apply(mut mut_s, "input", "access.log", "1.2.3.4 - - [22/Dec/2026:05:40:10 +0000] \"GET /a HTTP/2.0\" 200 10 \"-\" \"ua\"\n")
+    assert mut_s.status.ends_with("· access.log")
+    let html = page_html(mut_s)
+    assert html.contains("1 lines · ")
+}
+
+test "drop sobre la zona marca is-over y no repite" {
+    let mut_s = session_new(NOW_MS)
+    assert !session_apply(mut mut_s, "drop:leave", "", "")
+    assert session_apply(mut mut_s, "drop:over", "", "")
+    assert !session_apply(mut mut_s, "drop:over", "", "")
+    let html = page_html(mut_s.clone())
+    assert html.contains("<div class=\"drop is-over\" id=\"drop\"")
+    assert session_apply(mut mut_s, "drop:leave", "", "")
+    let html2 = page_html(mut_s)
+    assert html2.contains("<div class=\"drop\" id=\"drop\"")
+}
+
+test "acciones de error de archivo" {
+    let mut_s = session_new(NOW_MS)
+    assert session_apply(mut mut_s, "file:too_large", "", "")
+    assert mut_s.status == "The file is too large for the browser buffer."
+    assert mut_s.status_err
+    assert session_apply(mut mut_s, "file:error", "", "")
+    assert mut_s.status == "Could not read the file."
+    // accion desconocida: no cambia nada
+    assert !session_apply(mut mut_s, "nope", "", "")
+}
+
+test "certs sample usa el reloj de la sesion" {
+    let mut_s = session_new(NOW_MS)
+    assert session_apply(mut mut_s, "tool", "certs", "")
+    assert session_apply(mut mut_s, "sample", "", "")
+    let html = page_html(mut_s)
+    // 2026-12-28: el primer cert vence el 2027-01-06 (9 dias), el segundo el 2027-03-31
+    assert html.contains("<span class=\"badge warn\">9 days left</span>")
+    assert html.contains("<div class=\"k\">Next expiry</div><div class=\"v\">06 Jan 2027</div><div class=\"s\">api.example.dev</div>")
+}

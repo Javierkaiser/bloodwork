@@ -1,0 +1,39 @@
+namespace bloodwork
+
+test "split_csv con comillas" {
+    let f = split_csv("\"a,b\",c,\"d\"\"e\"", ',')
+    assert f.len() == 3
+    assert f[0] == "a,b"
+    assert f[1] == "c"
+    assert f[2] == "d\"e"
+    let g = split_csv("x;y;z", ';')
+    assert g.len() == 3
+    assert g[1] == "y"
+}
+
+test "csv_json resume columnas" {
+    let text = "name;age;city\nAna;31;Córdoba\nBob;42;Rosario\nCid;;Rosario\n"
+    let j = csv_json(text)
+    assert j.contains("\"rows\":3")
+    assert j.contains("\"cols\":3")
+    assert j.contains("\"type\":\"number\"")
+    assert j.contains("\"avg\":36.50")
+    assert j.contains("[\"Rosario\",2]")
+    assert j.contains("\"empty\":1")
+}
+
+test "csv_report vacio y columnas" {
+    let empty = csv_report("   \n\n")
+    assert empty.rows == 0
+    assert empty.cols == 0
+    assert empty.headers.len() == 0
+    assert csv_json("  ") == "{\"tool\":\"csv\",\"rows\":0,\"cols\":0,\"headers\":[],\"columns\":[]}"
+    let r = csv_report("a,b\n1,x\n2,y\n")
+    assert r.rows == 2
+    assert r.cols == 2
+    assert r.delimiter == ","
+    assert r.columns[0].typ == "number"
+    assert r.columns[1].typ == "text"
+    assert r.columns[1].top.len() == 2
+    assert r.columns[1].top[0].name == "x"
+}

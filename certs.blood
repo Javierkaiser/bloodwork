@@ -1,0 +1,252 @@
+namespace bloodwork
+
+// ============================================================
+// X.509 CERTIFICATES (PEM)
+// ============================================================
+
+pub fn b64_val(c: u8) -> i64 {
+    if c >= 'A' && c <= 'Z' { (c - 'A').to_i64() }
+    else if c >= 'a' && c <= 'z' { (c - 'a').to_i64() + 26 }
+    else if c >= '0' && c <= '9' { (c - '0').to_i64() + 52 }
+    else if c == '+' { 62 }
+    else if c == '/' { 63 }
+    else { -1 }
+}
+
+pub fn b64_decode(s: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    loop (i: u64 = 0, acc: u32 = 0, bits: u32 = 0) {
+        if i >= s.len() {
+            break
+        }
+        let c = s.byte(i)
+        if c == '=' {
+            break
+        }
+        let v = b64_val(c)
+        if v < 0 {
+            continue(i + 1, acc, bits)
+        }
+        let nacc = (acc << 6) | v.to_u32()
+        let nbits = bits + 6
+        if nbits >= 8 {
+            let sh = nbits - 8
+            out.push_byte(((nacc >> sh) & 0xFF).to_u8())
+            continue(i + 1, nacc, nbits - 8)
+        }
+        continue(i + 1, nacc, nbits)
+    }
+    out
+}
+
+pub fn tlv_cs(b: [u8], pos: u64) -> u64 {
+    let p = pos + 1
+    let l0 = b[p]
+    if l0 < 128 {
+        p + 1
+    } else {
+        let nb = (l0 & 127).to_u64()
+        p + 1 + nb
+    }
+}
+
+pub fn tlv_end(b: [u8], pos: u64) -> u64 {
+    let p = pos + 1
+    let l0 = b[p]
+    if l0 < 128 {
+        p + 1 + l0.to_u64()
+    } else {
+        let nb = (l0 & 127).to_u64()
+        let cs = p + 1 + nb
+        let len: u64 = 0
+        for k in 0..nb {
+            len = len * 256 + b[p + 1 + k].to_u64()
+        }
+        cs + len
+    }
+}
+
+fn digit(b: [u8], at: u64) -> u64 {
+    (b[at] - '0').to_u64()
+}
+
+fn two_digits(b: [u8], at: u64) -> u64 {
+    digit(b, at) * 10 + digit(b, at + 1)
+}
+
+pub fn time_epoch(tag: u8, b: [u8], cs: u64) -> Option<i64> {
+    let year: u64 = 0
+    let base: u64 = 0
+    if tag == 0x17 {
+        let yy = two_digits(b, cs)
+        if yy < 50 { year = 2000 + yy } else { year = 1900 + yy }
+        base = cs + 2
+    } else {
+        year = two_digits(b, cs) * 100 + two_digits(b, cs + 2)
+        base = cs + 4
+    }
+    let mm = two_digits(b, base)
+    let dd = two_digits(b, base + 2)
+    let hh = two_digits(b, base + 4)
+    let mi = two_digits(b, base + 6)
+    let ss = two_digits(b, base + 8)
+    let iso = "${year}-${pad2(mm)}-${pad2(dd)}"
+    let d = std.time.parse_date(iso) catch { std.Malformed { .. } => return .None }
+    let days = std.time.days_from_civil(d)
+    .Some(days * 86400 + hh.to_i64() * 3600 + mi.to_i64() * 60 + ss.to_i64())
+}
+
+/// Busca un CN (OID 2.5.4.3) dentro de un Name (SEQUENCE) y devuelve el ultimo.
+pub fn find_cn(b: [u8], start: u64, end: u64) -> str {
+    let res = ""
+    let p = start
+    while p < end && p < b.len() {
+        if b[p] != 0x31 && b[p] != 0x30 {
+            p = tlv_end(b, p)
+        } else {
+            let set_cs = tlv_cs(b, p)
+            let set_end = tlv_end(b, p)
+            let q = set_cs
+            while q < set_end && q < b.len() {
+                if b[q] == 0x30 {
+                    let a_cs = tlv_cs(b, q)
+                    let a_end = tlv_end(b, q)
+                    if a_cs < a_end && b[a_cs] == 0x06 {
+                        let oid_cs = tlv_cs(b, a_cs)
+                        let oid_end = tlv_end(b, a_cs)
+                        if oid_end - oid_cs == 3 && b[oid_cs] == 0x55 && b[oid_cs + 1] == 0x04 && b[oid_cs + 2] == 0x03 {
+                            let vp = oid_end
+                            if vp < a_end {
+                                let vt = b[vp]
+                                if vt == 0x0C || vt == 0x13 || vt == 0x16 || vt == 0x14 {
+                                    let vcs = tlv_cs(b, vp)
+                                    let vend = tlv_end(b, vp)
+                                    if vend <= a_end && vend > vcs {
+                                        let parsed_txt: Option<str> = try { .Some(std.text.from_utf8_slice(b[vcs..vend])?) } catch { std.Malformed { .. } => .None }
+                                        if parsed_txt is .Some(txt) && txt.len() > 0 {
+                                            res = txt
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                q = tlv_end(b, q)
+            }
+            p = set_end
+        }
+    }
+    res
+}
+
+@derive(std.Json)
+pub struct Cert {
+    pub cn: str,
+    pub issuer: str,
+    pub before: i64,
+    pub after: i64,
+}
+
+pub fn parse_cert_der(b: [u8]) -> Option<Cert> {
+    if b.len() < 32 || b[0] != 0x30 {
+        return .None
+    }
+    let tbs = tlv_cs(b, 0)
+    if tbs >= b.len() || b[tbs] != 0x30 {
+        return .None
+    }
+    let p = tlv_cs(b, tbs)
+    let mut_p: u64 = p
+    if mut_p < b.len() && b[mut_p] == 0xA0 {
+        mut_p = tlv_end(b, mut_p)
+    }
+    mut_p = tlv_end(b, mut_p) // serial
+    mut_p = tlv_end(b, mut_p) // signature
+    if mut_p >= b.len() || b[mut_p] != 0x30 {
+        return .None
+    }
+    let issuer_cs = tlv_cs(b, mut_p)
+    let issuer_end = tlv_end(b, mut_p)
+    let issuer = find_cn(b, issuer_cs, issuer_end)
+    let val_pos = issuer_end
+    if val_pos >= b.len() || b[val_pos] != 0x30 {
+        return .None
+    }
+    let v_cs = tlv_cs(b, val_pos)
+    let v_end = tlv_end(b, val_pos)
+    let nb_tag = b[v_cs]
+    let nb_end = tlv_end(b, v_cs)
+    let nb_cs = tlv_cs(b, v_cs)
+    let nb = time_epoch(nb_tag, b, nb_cs) ?? 0
+    let na_pos = nb_end
+    if na_pos >= v_end {
+        return .None
+    }
+    let na_tag = b[na_pos]
+    let na_cs = tlv_cs(b, na_pos)
+    let na = time_epoch(na_tag, b, na_cs) ?? 0
+    let subj_pos = v_end
+    let mut_subj = subj_pos
+    if mut_subj >= b.len() || b[mut_subj] != 0x30 {
+        return .None
+    }
+    let s_cs = tlv_cs(b, mut_subj)
+    let s_end = tlv_end(b, mut_subj)
+    let cn = find_cn(b, s_cs, s_end)
+    .Some(Cert { cn: cn, issuer: issuer, before: nb, after: na })
+}
+
+@derive(std.Json)
+pub struct CertsReport {
+    pub certs: Vec<Cert>,
+    pub count: u64,
+    pub errors: u64,
+}
+
+pub fn certs_report(text: str) -> CertsReport {
+    let begin = "-----BEGIN CERTIFICATE-----"
+    let end = "-----END CERTIFICATE-----"
+    let pos: u64 = 0
+    let errors: u64 = 0
+    let certs: Vec<Cert> = []
+    while pos < text.len() {
+        let i = text.find_from(begin, pos) catch { std.NotFound {} => break }
+        let j = text.find_from(end, i) catch { std.NotFound {} => break }
+        if j <= i {
+            break
+        }
+        let body = text[i + begin.len()..j]
+        let der = b64_decode(body)
+        let parsed = parse_cert_der(der.view_of())
+        if parsed is .Some(c) {
+            certs.push(c)
+        } else {
+            errors += 1
+        }
+        pos = j + end.len()
+    }
+    CertsReport { count: certs.len(), certs: certs, errors: errors }
+}
+
+pub fn certs_json_of(r: CertsReport) -> str {
+    let out = "{\"tool\":\"cert\",\"certs\":["
+    let i: u64 = 0
+    for c in r.certs {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push("{\"cn\":")
+        out.push(std.json.encode(c.cn))
+        out.push(",\"issuer\":")
+        out.push(std.json.encode(c.issuer))
+        out.push(",\"notBefore\":${c.before},\"notAfter\":${c.after}}")
+        i += 1
+    }
+    out.push("],\"count\":${r.count},\"errors\":${r.errors}}")
+    out
+}
+
+pub fn certs_json(text: str) -> str {
+    certs_json_of(certs_report(text))
+}

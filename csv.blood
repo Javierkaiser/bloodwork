@@ -1,0 +1,218 @@
+namespace bloodwork
+
+// ============================================================
+// CSV / TSV
+// ============================================================
+
+pub fn split_csv(line: str, delim: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = ""
+    let n = line.len()
+    let i: u64 = 0
+    let start: u64 = 0
+    let inq = false
+    let had = false
+    while i < n {
+        let c = line.byte(i)
+        if c == '"' {
+            if inq && i + 1 < n && line.byte(i + 1) == '"' {
+                cur.push(line[start..i])
+                cur.push("\"")
+                i += 2
+                start = i
+            } else {
+                inq = !inq
+                had = true
+                i += 1
+            }
+        } else if c == delim && !inq {
+            cur.push(line[start..i])
+            let f = cur.clone()
+            if had && f.len() >= 2 && f.starts_with("\"") && f.ends_with("\"") {
+                out.push(f[1..f.len() - 1].clone())
+            } else {
+                out.push(f)
+            }
+            cur = ""
+            had = false
+            i += 1
+            start = i
+        } else {
+            i += 1
+        }
+    }
+    cur.push(line[start..n])
+    let f = cur.clone()
+    if had && f.len() >= 2 && f.starts_with("\"") && f.ends_with("\"") {
+        out.push(f[1..f.len() - 1].clone())
+    } else {
+        out.push(f)
+    }
+    out
+}
+
+pub fn count_char(line: str, c: u8) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < line.len() {
+        if line.byte(i) == c {
+            n += 1
+        }
+        i += 1
+    }
+    n
+}
+
+@derive(std.Json)
+pub struct ColStat {
+    pub name: str,
+    pub typ: str,
+    pub non_empty: u64,
+    pub empty: u64,
+    pub unique: u64,
+    pub min: f64,
+    pub max: f64,
+    pub avg: f64,
+    pub top: Vec<Count>,
+}
+
+@derive(std.Json)
+pub struct CsvReport {
+    pub rows: u64,
+    pub cols: u64,
+    pub delimiter: str,
+    pub headers: Vec<str>,
+    pub columns: Vec<ColStat>,
+}
+
+pub fn csv_report(text: str) -> CsvReport {
+    let all: Vec<str> = []
+    for l in text.lines() {
+        if l.trim().len() > 0 {
+            all.push(l.clone())
+        }
+    }
+    if all.len() == 0 {
+        return CsvReport { rows: 0, cols: 0, delimiter: ",", headers: [], columns: [] }
+    }
+    let head_line = all[0]
+    let delim: u8 = ','
+    let sc = count_char(head_line, ';')
+    let tb = count_char(head_line, '\t')
+    let cm = count_char(head_line, ',')
+    if sc > cm && sc >= tb { delim = ';' } else if tb > cm { delim = '\t' }
+    let headers = split_csv(head_line, delim)
+    let ncol = headers.len()
+    let cnt: Vec<u64> = []
+    let empty: Vec<u64> = []
+    let isnum: Vec<bool> = []
+    let sum: Vec<f64> = []
+    let minv: Vec<f64> = []
+    let maxv: Vec<f64> = []
+    let uniq: Vec<Map<str, u64>> = []
+    let j: u64 = 0
+    while j < ncol {
+        cnt.push(0)
+        empty.push(0)
+        isnum.push(true)
+        sum.push(0.0)
+        minv.push(0.0)
+        maxv.push(0.0)
+        uniq.push(Map.new())
+        j += 1
+    }
+    let rows: u64 = 0
+    let r: u64 = 1
+    while r < all.len() {
+        let f = split_csv(all[r], delim)
+        rows += 1
+        let k: u64 = 0
+        while k < ncol {
+            let v = if k < f.len() { f[k].trim() } else { "" }
+            if v.len() == 0 {
+                empty[k] += 1
+            } else {
+                cnt[k] += 1
+                let oc = uniq[k].lookup(v) ?? 0
+                uniq[k].insert(v.clone(), oc + 1)
+                let pv = std.num.parse_f64(v) catch { std.Malformed { .. } => -1.7976931348623157e308 }
+                if pv > -1.7976931348623157e308 {
+                    let c0 = cnt[k]
+                    if c0 == 1 || pv < minv[k] {
+                        minv[k] = pv
+                    }
+                    if c0 == 1 || pv > maxv[k] {
+                        maxv[k] = pv
+                    }
+                    sum[k] = sum[k] + pv
+                } else {
+                    isnum[k] = false
+                }
+            }
+            k += 1
+        }
+        r += 1
+    }
+    let columns: Vec<ColStat> = []
+    j = 0
+    while j < ncol {
+        let typ = if cnt[j] == 0 { "empty" } else if isnum[j] { "number" } else { "text" }
+        let avg = if cnt[j] > 0 { sum[j] / cnt[j].to_f64() } else { 0.0 }
+        let top: Vec<Count> = if typ == "text" { top_counts(uniq[j].clone(), 5) } else { [] }
+        columns.push(ColStat {
+            name: headers[j].clone(),
+            typ: typ,
+            non_empty: cnt[j],
+            empty: empty[j],
+            unique: uniq[j].len(),
+            min: minv[j],
+            max: maxv[j],
+            avg: avg,
+            top: top,
+        })
+        j += 1
+    }
+    CsvReport { rows: rows, cols: ncol, delimiter: if delim == ';' { ";" } else if delim == '\t' { "\t" } else { "," }, headers: headers, columns: columns }
+}
+
+pub fn csv_json_of(r: CsvReport) -> str {
+    if r.headers.len() == 0 {
+        return "{\"tool\":\"csv\",\"rows\":0,\"cols\":0,\"headers\":[],\"columns\":[]}"
+    }
+    let out = "{\"tool\":\"csv\",\"rows\":${r.rows},\"cols\":${r.cols},\"delimiter\":"
+    out.push(std.json.encode(r.delimiter))
+    out.push(",\"headers\":[")
+    let h: u64 = 0
+    for name in r.headers {
+        if h > 0 {
+            out.push(",")
+        }
+        out.push(std.json.encode(name))
+        h += 1
+    }
+    out.push("],\"columns\":[")
+    let j: u64 = 0
+    for c in r.columns {
+        if j > 0 {
+            out.push(",")
+        }
+        out.push("{\"name\":")
+        out.push(std.json.encode(c.name))
+        out.push(",\"type\":\"${c.typ}\",\"nonEmpty\":${c.non_empty},\"empty\":${c.empty},\"unique\":${c.unique}")
+        if c.typ == "number" && c.non_empty > 0 {
+            out.push(",\"min\":${fmt2(c.min)},\"max\":${fmt2(c.max)},\"avg\":${fmt2(c.avg)}")
+        }
+        if c.typ == "text" {
+            out.push(",\"top\":")
+            push_counts(mut out, c.top)
+        }
+        out.push("}")
+        j += 1
+    }
+    out.push("]}")
+    out
+}
+
+pub fn csv_json(text: str) -> str {
+    csv_json_of(csv_report(text))
+}

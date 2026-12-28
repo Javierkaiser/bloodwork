@@ -1,0 +1,221 @@
+namespace bloodwork
+
+// ============================================================
+// ACCESS LOGS (Apache / Nginx "combined")
+// ============================================================
+
+pub struct Hit {
+    pub ip: str,
+    pub day: str,
+    pub minute: str,
+    pub method: str,
+    pub path: str,
+    pub status: str,
+    pub bytes: u64,
+    pub ua: str,
+}
+
+@derive(std.Json)
+pub struct Bucket {
+    pub key: str,
+    pub n: u64,
+}
+
+@derive(std.Json)
+pub struct AccessReport {
+    pub lines: u64,
+    pub parsed: u64,
+    pub skipped: u64,
+    pub bytes: u64,
+    pub c2: u64,
+    pub c3: u64,
+    pub c4: u64,
+    pub c5: u64,
+    pub other: u64,
+    pub methods: Vec<Count>,
+    pub statuses: Vec<Count>,
+    pub ips: Vec<Count>,
+    pub paths: Vec<Count>,
+    pub notfound: Vec<Count>,
+    pub uas: Vec<Count>,
+    pub buckets: u64,
+    pub timeline: Vec<Bucket>,
+}
+
+pub fn mon_num(m: str) -> str {
+    if m == "Jan" { "01" }
+    else if m == "Feb" { "02" }
+    else if m == "Mar" { "03" }
+    else if m == "Apr" { "04" }
+    else if m == "May" { "05" }
+    else if m == "Jun" { "06" }
+    else if m == "Jul" { "07" }
+    else if m == "Aug" { "08" }
+    else if m == "Sep" { "09" }
+    else if m == "Oct" { "10" }
+    else if m == "Nov" { "11" }
+    else if m == "Dec" { "12" }
+    else { "01" }
+}
+
+pub fn iso_day(d: str) -> str {
+    if d.len() < 11 {
+        d.clone()
+    } else {
+        "${d[7..11]}-${mon_num(d[3..6])}-${d[0..2]}"
+    }
+}
+
+/// Linea combinada:
+/// 1.2.3.4 - - [22/Dec/2026:05:40:10 +0000] "GET /x HTTP/2.0" 200 25782 "-" "UA"
+pub fn parse_access(line: str) -> Option<Hit> {
+    let q = line.split("\"")
+    if q.len() < 3 {
+        return .None
+    }
+    let pre = q[0].trim().split(" ")
+    if pre.len() < 4 {
+        return .None
+    }
+    let stamp = pre[3]
+    if stamp.len() < 18 || !stamp.starts_with("[") {
+        return .None
+    }
+    let ts = stamp[1..stamp.len()]
+    let req = q[1].split(" ")
+    if req.len() < 2 {
+        return .None
+    }
+    let st = q[2].trim().split(" ")
+    if st.len() < 2 {
+        return .None
+    }
+    let ua = if q.len() >= 5 { q[5].clone() } else { "" }
+    .Some(Hit {
+        ip: pre[0].clone(),
+        day: iso_day(ts[0..11].clone()),
+        minute: ts[12..17].clone(),
+        method: req[0].clone(),
+        path: req[1].clone(),
+        status: st[0].clone(),
+        bytes: parse_u(st[1]),
+        ua: ua,
+    })
+}
+
+pub fn access_report(text: str) -> AccessReport {
+    let lines: u64 = 0
+    let parsed: u64 = 0
+    let skipped: u64 = 0
+    let bytes: u64 = 0
+    let c2: u64 = 0
+    let c3: u64 = 0
+    let c4: u64 = 0
+    let c5: u64 = 0
+    let cother: u64 = 0
+    let by_ip: Map<str, u64> = Map.new()
+    let by_path: Map<str, u64> = Map.new()
+    let by_ua: Map<str, u64> = Map.new()
+    let by_status: Map<str, u64> = Map.new()
+    let by_method: Map<str, u64> = Map.new()
+    let by_min: Map<str, u64> = Map.new()
+    let notfound: Map<str, u64> = Map.new()
+    for line in text.lines() {
+        if line.trim().len() > 0 {
+            lines += 1
+            let parsed_line = parse_access(line)
+            if parsed_line is .Some(h) {
+                parsed += 1
+                bytes += h.bytes
+                bump(mut by_ip, h.ip)
+                bump(mut by_path, h.path)
+                bump(mut by_ua, h.ua)
+                bump(mut by_status, h.status)
+                bump(mut by_method, h.method)
+                bump(mut by_min, "${h.day}T${h.minute}")
+                if h.status == "404" {
+                    bump(mut notfound, h.path)
+                }
+                let first = h.status.byte(0)
+                if first == '2' { c2 += 1 }
+                else if first == '3' { c3 += 1 }
+                else if first == '4' { c4 += 1 }
+                else if first == '5' { c5 += 1 }
+                else { cother += 1 }
+            } else {
+                skipped += 1
+            }
+        }
+    }
+    // timeline: buckets ordenados cronologicamente, ultimos 240
+    let keys: Vec<str> = []
+    for k in by_min.keys_view() {
+        keys.push(k.clone())
+    }
+    keys.sort()
+    let total_buckets: u64 = keys.len()
+    let start: u64 = 0
+    if total_buckets > 240 {
+        start = total_buckets - 240
+    }
+    let timeline: Vec<Bucket> = []
+    let i = start
+    while i < total_buckets {
+        let k = keys[i]
+        timeline.push(Bucket { key: k.clone(), n: by_min.lookup(k) ?? 0 })
+        i += 1
+    }
+    AccessReport {
+        lines: lines,
+        parsed: parsed,
+        skipped: skipped,
+        bytes: bytes,
+        c2: c2,
+        c3: c3,
+        c4: c4,
+        c5: c5,
+        other: cother,
+        methods: top_counts(by_method, 8),
+        statuses: top_counts(by_status, 12),
+        ips: top_counts(by_ip, 12),
+        paths: top_counts(by_path, 12),
+        notfound: top_counts(notfound, 8),
+        uas: top_counts(by_ua, 8),
+        buckets: total_buckets,
+        timeline: timeline,
+    }
+}
+
+pub fn access_json_of(r: AccessReport) -> str {
+    let out = "{\"tool\":\"access\",\"lines\":${r.lines},\"parsed\":${r.parsed},\"skipped\":${r.skipped},\"bytes\":${r.bytes},"
+    out.push("\"classes\":{\"2xx\":${r.c2},\"3xx\":${r.c3},\"4xx\":${r.c4},\"5xx\":${r.c5},\"other\":${r.other}},")
+    out.push("\"methods\":")
+    push_counts(mut out, r.methods)
+    out.push(",\"statuses\":")
+    push_counts(mut out, r.statuses)
+    out.push(",\"ips\":")
+    push_counts(mut out, r.ips)
+    out.push(",\"paths\":")
+    push_counts(mut out, r.paths)
+    out.push(",\"notfound\":")
+    push_counts(mut out, r.notfound)
+    out.push(",\"uas\":")
+    push_counts(mut out, r.uas)
+    out.push(",\"buckets\":${r.buckets},\"timeline\":[")
+    let w: u64 = 0
+    for b in r.timeline {
+        if w > 0 {
+            out.push(",")
+        }
+        out.push("[\"")
+        out.push(b.key)
+        out.push("\",${b.n}]")
+        w += 1
+    }
+    out.push("]}")
+    out
+}
+
+pub fn access_json(text: str) -> str {
+    access_json_of(access_report(text))
+}

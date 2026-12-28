@@ -1,0 +1,31 @@
+namespace bloodwork
+
+test "parse_f2b y fail2ban_json" {
+    let line = "2026-12-23 11:47:32,964 fail2ban.actions        [1749]: NOTICE  [postfix-sasl] Ban 85.155.14.16"
+    let e = parse_f2b(line)
+    assert e is .Some(_)
+    let ev = e.unwrap_or(F2bEv { jail: "", action: "", ip: "" })
+    assert ev.jail == "postfix-sasl"
+    assert ev.action == "Ban"
+    assert ev.ip == "85.155.14.16"
+    let text = "${line}\n2026-12-23 11:57:33,186 fail2ban.actions        [1749]: NOTICE  [postfix-sasl] Unban 85.155.14.16\n2026-12-23 11:57:00,000 fail2ban.filter         [1749]: INFO    [sshd] Found 1.2.3.4 - 2026-12-23 11:57:00\n"
+    let j = fail2ban_json(text)
+    assert j.contains("\"bans\":1")
+    assert j.contains("\"unbans\":1")
+    assert j.contains("\"found\":1")
+    assert j.contains("[\"85.155.14.16\",1]")
+    assert j.contains("\"active\":0")
+}
+
+test "fail2ban_report ordena jails por bans" {
+    let text = "2026-12-23 11:47:32,964 fail2ban.actions        [1749]: NOTICE  [sshd] Ban 1.1.1.1\n2026-12-23 11:47:33,964 fail2ban.actions        [1749]: NOTICE  [postfix-sasl] Ban 2.2.2.2\n2026-12-23 11:47:34,964 fail2ban.actions        [1749]: NOTICE  [postfix-sasl] Ban 3.3.3.3\n"
+    let r = fail2ban_report(text)
+    assert r.events == 3
+    assert r.bans == 3
+    assert r.active == 3
+    assert r.jails.len() == 2
+    assert r.jails[0].name == "postfix-sasl"
+    assert r.jails[0].bans == 2
+    assert r.ips.len() == 3
+    assert r.ips[0].name == "1.1.1.1"
+}

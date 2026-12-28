@@ -1,0 +1,153 @@
+namespace bloodwork
+
+// ============================================================
+// wasm protocol for the browser host.
+//
+// Blood has no mutable globals, so the session lives in a block the host
+// allocates once with blood_alloc and passes as the handle:
+//
+//   [0..8)    payload length  (u64 little-endian)
+//   [8..16)   payload capacity (u64 little-endian)
+//   [16..)    UTF-8 JSON of the Session
+//
+// Exports:
+//   bw_open(base, cap, now_ms) -> handle        (0 on failure)
+//   bw_html(handle, out) -> i32                 (full #app HTML of the current state)
+//   bw_action(handle, action, arg, input, out) -> i32
+//        0  = nothing visible changed (out untouched)
+//        >0 = length of the full #app HTML written into out
+//        <0 = error (-3 state does not fit, -4 bad handle/state)
+//   bw_export(handle, out) -> i32              (0 = no result, else pretty JSON)
+// ============================================================
+
+const HEADER_LEN: u64 = 16
+
+fn rd_u64(p: std.ffi.MutPtr<u8>, off: u64) -> u64 needs { std.Unsafe } {
+    let v: u64 = 0
+    let i: u64 = 0
+    while i < 8 {
+        v = v | (p.read_at(off + i).to_u64() << (i * 8))
+        i += 1
+    }
+    v
+}
+
+fn wr_u64(p: std.ffi.MutPtr<u8>, off: u64, v: u64) needs { std.Unsafe } {
+    let i: u64 = 0
+    while i < 8 {
+        p.write_at(off + i, ((v >> (i * 8)) & 0xFF).to_u8())
+        i += 1
+    }
+}
+
+fn wr_str(p: std.ffi.MutPtr<u8>, off: u64, s: str) needs { std.Unsafe } {
+    let i: u64 = 0
+    while i < s.len() {
+        p.write_at(off + i, s.byte(i))
+        i += 1
+    }
+}
+
+fn rd_str(p: std.ffi.MutPtr<u8>, off: u64, len: u64) -> str needs { std.Unsafe } fails { std.Malformed } {
+    let b = std.bytes.Bytes.with_capacity(len)
+    let i: u64 = 0
+    while i < len {
+        b.push_byte(p.read_at(off + i))
+        i += 1
+    }
+    std.text.from_utf8(std.bytes.Bytes.into_vec(move b))?
+}
+
+@export("bw_open")
+pub fn bw_open(base: u64, cap: u64, now_ms: i64) -> u64 {
+    provide { std.Unsafe } {
+        if base == 0 || cap <= HEADER_LEN + 2 {
+            return 0
+        }
+        let p = std.ffi.MutPtr.from_raw<u8>(base)
+        let json = std.json.encode(session_new(now_ms))
+        if json.len() > cap - HEADER_LEN {
+            return 0
+        }
+        wr_u64(p, 0, json.len())
+        wr_u64(p, 8, cap)
+        wr_str(p, HEADER_LEN, json)
+        base
+    }
+}
+
+@export("bw_action")
+pub fn bw_action(handle: u64, action: [u8], arg: [u8], input: [u8], mut out: [u8]) -> i32 {
+    let act = std.text.from_utf8_slice(action) catch { std.Malformed { .. } => return -2 }
+    let a = std.text.from_utf8_slice(arg) catch { std.Malformed { .. } => return -2 }
+    let inp = std.text.from_utf8_slice(input) catch { std.Malformed { .. } => return -2 }
+    provide { std.Unsafe } {
+        if handle == 0 {
+            return -4
+        }
+        let p = std.ffi.MutPtr.from_raw<u8>(handle)
+        let cap = rd_u64(p, 8)
+        let len = rd_u64(p, 0)
+        if cap <= HEADER_LEN || len > cap - HEADER_LEN {
+            return -4
+        }
+        let json = rd_str(p, HEADER_LEN, len) catch { std.Malformed { .. } => return -4 }
+        let s = std.json.decode<Session>(json) catch { std.json.Bad { .. } => return -4 }
+        let changed = session_apply(mut s, act, a, inp)
+        let next = std.json.encode(s)
+        if next.len() > cap - HEADER_LEN {
+            return -3
+        }
+        wr_u64(p, 0, next.len())
+        wr_str(p, HEADER_LEN, next)
+        if !changed {
+            return 0
+        }
+        write_out(mut out, page_html(s))
+    }
+}
+
+/// The full `#app` markup for the current state.
+@export("bw_html")
+pub fn bw_html(handle: u64, mut out: [u8]) -> i32 {
+    provide { std.Unsafe } {
+        if handle == 0 {
+            return -4
+        }
+        let p = std.ffi.MutPtr.from_raw<u8>(handle)
+        let cap = rd_u64(p, 8)
+        let len = rd_u64(p, 0)
+        if cap <= HEADER_LEN || len > cap - HEADER_LEN {
+            return -4
+        }
+        let json = rd_str(p, HEADER_LEN, len) catch { std.Malformed { .. } => return -4 }
+        let s = std.json.decode<Session>(json) catch { std.json.Bad { .. } => return -4 }
+        write_out(mut out, page_html(move s))
+    }
+}
+
+@export("bw_export")
+pub fn bw_export(handle: u64, mut out: [u8]) -> i32 {
+    provide { std.Unsafe } {
+        if handle == 0 {
+            return -4
+        }
+        let p = std.ffi.MutPtr.from_raw<u8>(handle)
+        let cap = rd_u64(p, 8)
+        let len = rd_u64(p, 0)
+        if cap <= HEADER_LEN || len > cap - HEADER_LEN {
+            return -4
+        }
+        let json = rd_str(p, HEADER_LEN, len) catch { std.Malformed { .. } => return -4 }
+        let s = std.json.decode<Session>(json) catch { std.json.Bad { .. } => return -4 }
+        let raw = match s.result {
+            .Empty => return 0,
+            .Access(r) => access_json_of(r),
+            .Fail2ban(r) => fail2ban_json_of(r),
+            .Certs(r) => certs_json_of(r),
+            .Csv(r) => csv_json_of(r),
+        }
+        let pretty = std.json.format_pretty(raw) catch { std.json.Bad { .. } => raw }
+        write_out(mut out, pretty)
+    }
+}

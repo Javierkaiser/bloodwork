@@ -1,0 +1,94 @@
+namespace bloodwork
+
+// ============================================================
+// Page shell: everything inside #app (background, header, hero, panel,
+// drop zone, paste box, status line, results, footer) rendered from Blood.
+// index.html only carries the head, the CSS link and an empty #app.
+// ============================================================
+
+pub fn header_html(active: str) -> str {
+    let out = "<header class=\"top\">\n    <a class=\"brand\" href=\"./\" aria-label=\"Bloodwork home\">\n      <span class=\"brand-mark\" aria-hidden=\"true\">\n        <svg viewBox=\"0 0 64 64\" width=\"34\" height=\"34\"><path d=\"M32 4C20 20 12 28 12 40a20 20 0 0 0 40 0C52 28 44 20 32 4z\" fill=\"currentColor\"/><path d=\"M10 38h12l4-8 6 16 5-11 4 5h13\" fill=\"none\" stroke=\"#0a0b10\" stroke-width=\"3.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>\n      </span>\n      <span class=\"brand-text\"><strong>Bloodwork</strong><small>local analysis lab</small></span>\n    </a>\n    <nav class=\"tabs\" id=\"tabs\" role=\"tablist\" aria-label=\"Tools\">"
+    for t in tool_list() {
+        let on = t.key == active
+        let cls = if on { "tab is-active" } else { "tab" }
+        let sel = if on { "true" } else { "false" }
+        out.push("<button class=\"${cls}\" role=\"tab\" data-act=\"tool\" data-arg=\"${t.key}\" aria-selected=\"${sel}\">${t.title}</button>")
+    }
+    out.push("</nav>\n    <a class=\"gh\" href=\"https://github.com/Javierkaiser/bloodwork\" target=\"_blank\" rel=\"noopener\">GitHub ↗</a>\n  </header>")
+    out
+}
+
+pub fn hero_html() -> str {
+    "<section class=\"hero\">\n      <p class=\"eyebrow\"><span class=\"dot\"></span> compiled to WebAssembly with Blood · runs offline</p>\n      <h1>Your logs, <em>diagnosed</em><br>in the browser.</h1>\n      <p class=\"lede\">Drop a file and get answers instantly. Everything is computed in this tab — <strong>nothing is uploaded</strong>, no server, no tracking.</p>\n    </section>"
+}
+
+pub fn foot_html() -> str {
+    "<footer class=\"foot\">\n    <p>Built with <a href=\"https://github.com/anomalyco/blood\" target=\"_blank\" rel=\"noopener\">Blood</a> · source on <a href=\"https://github.com/Javierkaiser/bloodwork\" target=\"_blank\" rel=\"noopener\">GitHub</a> · MIT</p>\n    <p class=\"foot-small\">No network calls after load. Files are read locally with the File API and parsed by WebAssembly.</p>\n  </footer>"
+}
+
+pub fn drop_html(s: Session, info: ToolInfo) -> str {
+    let over = if s.over { " is-over" } else { "" }
+    let out = "<div class=\"drop${over}\" id=\"drop\" tabindex=\"0\" role=\"button\" aria-label=\"Drop a file or click to browse\" data-act=\"pick\">\n        <input type=\"file\" id=\"file\" hidden>\n        <div class=\"drop-icon\" aria-hidden=\"true\">\n          <svg viewBox=\"0 0 24 24\" width=\"28\" height=\"28\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 16V4m0 0 4.5 4.5M12 4 7.5 8.5\"/><path d=\"M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3\"/></svg>\n        </div>\n        <div class=\"drop-text\">\n          <strong id=\"drop-title\">"
+    out.push(esc(info.drop_title))
+    out.push("</strong>\n          <span id=\"drop-hint\">")
+    out.push(esc(info.drop_hint))
+    out.push("</span>\n        </div>\n      </div>")
+    out
+}
+
+pub fn paste_html(s: Session) -> str {
+    if !s.paste_open {
+        return ""
+    }
+    let focus = if s.focus_paste { " autofocus" } else { "" }
+    let out = "<div class=\"paste\" id=\"paste-box\">\n        <textarea id=\"paste-input\" spellcheck=\"false\" placeholder=\"Paste log lines here…\" data-act=\"paste:type\"${focus}>"
+    out.push(esc(s.paste_text))
+    out.push("</textarea>\n        <div class=\"paste-actions\">\n          <button class=\"btn\" id=\"btn-run-paste\" data-act=\"paste:run\" data-from=\"#paste-input\">Analyze pasted text</button>\n          <button class=\"btn ghost\" id=\"btn-hide-paste\" data-act=\"paste:close\">Hide</button>\n        </div>\n      </div>")
+    out
+}
+
+pub fn panel_html(s: Session) -> str {
+    let info = tool_info(s.tool)
+    let err = if s.status_err { " err" } else { "" }
+    let out = "<section class=\"panel\" aria-live=\"polite\">\n      <div class=\"panel-head\">\n        <div>\n          <h2 id=\"tool-title\">"
+    out.push(esc(info.title))
+    out.push("</h2>\n          <p id=\"tool-sub\">")
+    out.push(esc(info.sub))
+    out.push("</p>\n        </div>\n        <div class=\"panel-actions\">\n          <button class=\"btn ghost\" id=\"btn-sample\" data-act=\"sample\">Load sample</button>\n          <button class=\"btn ghost\" id=\"btn-paste\" data-act=\"paste:toggle\">Paste text</button>\n        </div>\n      </div>\n      ")
+    out.push(drop_html(s, info))
+    out.push("\n      ")
+    out.push(paste_html(s))
+    out.push("\n      <p class=\"hint${err}\" id=\"status-line\">")
+    out.push(esc(s.status))
+    out.push("</p>\n    </section>")
+    out
+}
+
+pub fn results_html(move s: Session) -> str {
+    let now_sec = floor_div(s.now_ms, 1000)
+    let info = tool_info(s.tool)
+    let body = result_html(s.result, now_sec)
+    if body.len() == 0 {
+        return "<section id=\"results\" class=\"results\" hidden></section>"
+    }
+    let out = "<section id=\"results\" class=\"results\">"
+    out.push(body)
+    out.push(export_row(info.export_name))
+    out.push("</section>")
+    out
+}
+
+/// The complete markup inside `#app`.
+pub fn page_html(move s: Session) -> str {
+    let out = "<div class=\"bg\" aria-hidden=\"true\"></div>\n  "
+    out.push(header_html(s.tool))
+    out.push("\n\n  <main class=\"wrap\">\n    ")
+    out.push(hero_html())
+    out.push("\n\n    ")
+    out.push(panel_html(s))
+    out.push("\n\n    ")
+    out.push(results_html(s))
+    out.push("\n  </main>\n\n  ")
+    out.push(foot_html())
+    out
+}

@@ -1,0 +1,74 @@
+namespace bloodwork
+
+test "esc cubre los cinco caracteres" {
+    assert esc("") == ""
+    assert esc("a<b>c") == "a&lt;b&gt;c"
+    assert esc("<a href=\"x\">&'</a>") == "&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;"
+    // el ampersand no se re-escapa en cadena
+    assert esc("&amp;") == "&amp;amp;"
+}
+
+test "n agrupa miles como en-US" {
+    assert n(0) == "0"
+    assert n(999) == "999"
+    assert n(1000) == "1,000"
+    assert n(1234567) == "1,234,567"
+    assert n(520) == "520"
+}
+
+test "pct usa un decimal y cero sin total" {
+    assert pct(1, 3) == "33.3%"
+    assert pct(0, 0) == "0%"
+    assert pct(5, 5) == "100.0%"
+    assert pct(2, 7) == "28.6%"
+}
+
+test "fixed y plain formatean floats" {
+    assert fixed(1.2345, 2) == "1.23"
+    assert fixed(2.0, 1) == "2.0"
+    assert fixed(0.0, 2) == "0.00"
+    assert fixed(25.5, 1) == "25.5"
+    assert plain(199.0) == "199"
+    assert plain(229.5) == "229.5"
+    assert plain(36.5) == "36.5"
+    assert plain(0.1 + 0.2) == "0.30000000000000004"
+}
+
+test "fmt_bytes usa kB MB GB" {
+    assert fmt_bytes(500) == "500 B"
+    assert fmt_bytes(1024) == "1.0 kB"
+    assert fmt_bytes(2048) == "2.0 kB"
+    assert fmt_bytes(25782) == "25.2 kB"
+    assert fmt_bytes(1048576) == "1.00 MB"
+    assert fmt_bytes(5242880) == "5.00 MB"
+    assert fmt_bytes(1610612736) == "1.50 GB"
+    // miles en bytes sueltos
+    assert fmt_bytes(1023) == "1,023 B"
+}
+
+test "fechas UTC" {
+    assert fmt_date(0) == "01 Jan 1970"
+    assert fmt_date(1798459200) == "28 Dec 2026"
+    assert fmt_date(1796544000) == "06 Dec 2026"
+    assert fmt_date(1798761600) == "01 Jan 2027"
+    assert fmt_iso_date(1798459200) == "2026-12-28"
+    assert fmt_iso_datetime(1798459200) == "2026-12-28 12:00:00"
+    assert fmt_apache_stamp(1797918010) == "22/Dec/2026:05:40:10 +0000"
+}
+
+test "civil_from_days y days_from_civil son inversos" {
+    assert days_from_civil(2026, 12, 28) == floor_div(1798459200, 86400)
+    let d = civil_from_days(days_from_civil(2026, 12, 28))
+    assert d.year == 2026
+    assert d.month == 12
+    assert d.day == 28
+    let e = civil_from_days(days_from_civil(2024, 2, 29))
+    assert e.year == 2024
+    assert e.month == 2
+    assert e.day == 29
+    let t = clock_time(1797918010)
+    assert t.hour == 5
+    assert t.minute == 40
+    assert t.second == 10
+    assert floor_div(-1, 86400) == -1
+}

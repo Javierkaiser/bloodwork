@@ -1,0 +1,116 @@
+namespace bloodwork
+
+// ============================================================
+// Shared helpers: ranked counters, JSON pair output, small formatting.
+// ============================================================
+
+@derive(std.Json)
+pub struct Count {
+    pub name: str,
+    pub n: u64,
+}
+
+pub fn bump(mut m: Map<str, u64>, k: str) {
+    let c = m.lookup(k) ?? 0
+    m.insert(k.clone(), c + 1)
+}
+
+pub fn ranked(m: Map<str, u64>) -> Vec<Count> {
+    let v = []
+    for name in move m.keys() {
+        let n = m.lookup(name) ?? 0
+        v.push(Count { name: name.clone(), n: n })
+    }
+    v.sort_by { a, b =>
+        match b.n.cmp(a.n) {
+            .Equal => a.name.cmp(b.name),
+            o => o,
+        }
+    }
+    v
+}
+
+/// Top `limit` entries of a ranked map, already sorted.
+pub fn top_counts(m: Map<str, u64>, limit: u64) -> Vec<Count> {
+    let v = ranked(m)
+    let out: Vec<Count> = []
+    let i: u64 = 0
+    for c in move v {
+        if i < limit {
+            out.push(c)
+        }
+        i += 1
+    }
+    out
+}
+
+/// Counts as JSON arrays: `[["name",3],["other",1]]`.
+pub fn push_counts(mut out: str, v: Vec<Count>) {
+    out.push("[")
+    let i: u64 = 0
+    for c in v {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push("[")
+        out.push(std.json.encode(c.name))
+        out.push(",${c.n}]")
+        i += 1
+    }
+    out.push("]")
+}
+
+pub fn push_pairs(mut out: str, m: Map<str, u64>, limit: u64) {
+    push_counts(mut out, top_counts(m, limit))
+}
+
+/// Copy `s` into the caller-provided output slice (or report -1 when it does not fit).
+pub fn write_out(mut out: [u8], s: str) -> i32 {
+    if s.len() > out.len() {
+        return -1
+    }
+    let i: u64 = 0
+    while i < s.len() {
+        out[i] = s.byte(i)
+        i += 1
+    }
+    s.len().to_i32()
+}
+
+pub fn pad2(n: u64) -> str {
+    let s = ""
+    if n < 10 {
+        s.push("0")
+    }
+    s.push("${n}")
+    s
+}
+
+pub fn pad3(n: u64) -> str {
+    let s = ""
+    if n < 10 {
+        s.push("00")
+    } else if n < 100 {
+        s.push("0")
+    }
+    s.push("${n}")
+    s
+}
+
+pub fn fmt2(x: f64) -> str {
+    let neg = x < 0.0
+    let ax = if neg { -x } else { x }
+    let c = (ax * 100.0 + 0.5).to_i64()
+    let whole = c / 100
+    let frac = c - whole * 100
+    let s = ""
+    if neg {
+        s.push("-")
+    }
+    s.push("${whole}.${pad2(frac.to_u64())}")
+    s
+}
+
+pub fn parse_u(s: str) -> u64 {
+    std.num.parse_u64(s.trim()) catch { std.Malformed { .. } => 0, std.Overflow {} => 0 }
+}

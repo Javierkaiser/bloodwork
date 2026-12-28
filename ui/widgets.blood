@@ -1,0 +1,114 @@
+namespace bloodwork
+
+// ============================================================
+// Result widgets: cards, ranked bars, per-minute timeline, export row.
+// Ported 1:1 from the original app.js (same class names, same structure).
+// ============================================================
+
+pub struct Card {
+    pub k: str,
+    pub v: str,
+    pub s: str,
+}
+
+pub fn card(k: str, v: str, s: str) -> Card {
+    Card { k: k.clone(), v: v.clone(), s: s.clone() }
+}
+
+pub fn cards(items: Vec<Card>) -> str {
+    let out = "<div class=\"cards\">"
+    for c in items {
+        out.push("<div class=\"card\"><div class=\"k\">")
+        out.push(esc(c.k))
+        out.push("</div><div class=\"v\">")
+        out.push(c.v)
+        out.push("</div>")
+        if c.s.len() > 0 {
+            out.push("<div class=\"s\">")
+            out.push(esc(c.s))
+            out.push("</div>")
+        }
+        out.push("</div>")
+    }
+    out.push("</div>")
+    out
+}
+
+/// Horizontal bars for a ranked list; `pairs` must already be sorted.
+pub fn rank_list(pairs: Vec<Count>, total: u64, limit: u64) -> str {
+    if pairs.len() == 0 {
+        return "<div class=\"hint\">Sin datos</div>"
+    }
+    let max = pairs[0].n
+    if max == 0 {
+        max = 1
+    }
+    let out = "<div class=\"rank\">"
+    let i: u64 = 0
+    while i < pairs.len() && i < limit {
+        let c = pairs[i].n
+        let label = pairs[i].name
+        let w = fixed(c.to_f64() / max.to_f64() * 100.0, 1)
+        out.push("<div class=\"rank-row\"><span class=\"fill\" style=\"width:${w}%\"></span><span class=\"label\" title=\"")
+        out.push(esc(label))
+        out.push("\">")
+        out.push(esc(label))
+        out.push("</span><span class=\"n\">")
+        out.push(n(c))
+        out.push("<small>")
+        out.push(pct(c, total))
+        out.push("</small></span></div>")
+        i += 1
+    }
+    out.push("</div>")
+    out
+}
+
+pub fn timeline(buckets: Vec<Bucket>) -> str {
+    if buckets.len() == 0 {
+        return ""
+    }
+    let max: u64 = 1
+    let peak_i: u64 = 0
+    let i: u64 = 0
+    while i < buckets.len() {
+        if buckets[i].n > max {
+            max = buckets[i].n
+        }
+        if buckets[i].n > buckets[peak_i].n {
+            peak_i = i
+        }
+        i += 1
+    }
+    let bars = ""
+    for b in buckets {
+        let raw = b.n.to_f64() / max.to_f64() * 100.0
+        let h = if raw < 3.0 { 3.0 } else { raw }
+        bars.push("<span class=\"bar\" style=\"height:${fixed(h, 1)}%\" title=\"")
+        bars.push(esc(b.key))
+        bars.push(" · ${n(b.n)} req\"></span>")
+    }
+    let first = buckets[0].key.replace("T", " ")
+    let last = buckets[buckets.len() - 1].key.replace("T", " ")
+    let peak_key = buckets[peak_i].key
+    let peak_at = peak_key[11..peak_key.len()].clone()
+    let out = "<div class=\"block\"><h3>Requests per minute <span>"
+    out.push(esc(first))
+    out.push(" → ")
+    out.push(esc(last))
+    out.push(" · peak ${n(buckets[peak_i].n)} at ")
+    out.push(esc(peak_at))
+    out.push("</span></h3><div class=\"timeline\">")
+    out.push(bars)
+    out.push("</div></div>")
+    out
+}
+
+pub fn export_row(export_name: str) -> str {
+    let out = "<div class=\"export-row\" style=\"justify-content:flex-end\"><button class=\"btn ghost\" id=\"btn-export\" data-act=\"export\" data-export=\""
+    out.push(esc(export_name))
+    out.push("\">Download JSON</button><span class=\"hint\" style=\"margin:0\">")
+    out.push(esc(export_name))
+    out.push("</span></div>")
+    out
+}

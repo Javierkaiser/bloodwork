@@ -1,0 +1,76 @@
+namespace bloodwork
+
+// Golden vectors: the same seeds and draw order as the original samples.js,
+// with the clock frozen at 2026-12-28T12:00:00Z (UTC).
+const NOW_MS: i64 = 1798459200000
+
+test "sample_access coincide con el generador original" {
+    let s = sample_access(NOW_MS)
+    assert s.len() == 84351
+    let lines = s.lines()
+    assert lines.len() == 520
+    assert lines[0] == "56.11.117.149 - - [28/Dec/2026:11:30:23 +0000] \"GET /assets/styles.css HTTP/2.0\" 200 59946 \"-\" \"Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1\""
+    assert lines[260] == "48.164.234.231 - - [28/Dec/2026:11:50:18 +0000] \"GET /products HTTP/1.1\" 200 23778 \"-\" \"python-requests/2.32.3\""
+    assert lines[519] == "139.238.4.230 - - [28/Dec/2026:11:01:49 +0000] \"GET /products/category/chairs HTTP/2.0\" 200 14214 \"-\" \"python-requests/2.32.3\""
+    assert s.trim().len() > 0
+}
+
+test "sample_fail2ban coincide con el generador original" {
+    let s = sample_fail2ban(NOW_MS)
+    assert s.len() == 15380
+    let lines = s.lines()
+    assert lines.len() == 141
+    assert lines[0] == "2026-12-28 06:01:05,183 fail2ban.actions        [1749]: NOTICE  [postfix-sasl] Unban 198.51.100.7"
+    assert lines[70] == "2026-12-28 09:17:29,894 fail2ban.filter         [1749]: INFO    [sshd] Found 192.0.2.15 - 2026-12-28 09:17:29"
+    assert lines[140] == "2026-12-28 11:56:51,771 fail2ban.actions        [1749]: NOTICE  [postfix-sasl] Ban 203.0.113.9"
+}
+
+test "sample_csv coincide con el generador original" {
+    let s = sample_csv()
+    assert s.len() == 2758
+    let lines = s.lines()
+    assert lines.len() == 65
+    assert lines[0] == "id,date,product,units,unit_price,country,notes"
+    assert lines[1] == "1,2026-10-20,\"Monitor arm\",2,129,UY,gift wrap"
+    assert lines[32] == "32,2026-10-28,\"Drawer unit\",2,120,AR,express"
+    assert lines[64] == "64,2026-11-05,\"Ergonomic chair\",6,369,AR,gift wrap"
+}
+
+test "sample_certs son dos PEM validos" {
+    let s = sample_certs()
+    assert s.len() == 1312
+    let r = certs_report(s)
+    assert r.count == 2
+    assert r.errors == 0
+    assert r.certs[0].cn == "api.example.dev"
+    assert r.certs[1].cn == "www.example.dev"
+}
+
+test "samples deterministas y no vacios" {
+    for tool in ["access", "fail2ban", "certs", "csv"] {
+        let a = sample_for(tool, NOW_MS)
+        let b = sample_for(tool, NOW_MS)
+        assert a.len() > 0
+        assert a == b
+    }
+    // el reloj desplaza la ventana del sample de access
+    let a = sample_access(NOW_MS)
+    let b = sample_access(NOW_MS + 60000)
+    assert a != b
+    assert a.len() == b.len()
+    assert sample_for("nope", NOW_MS) == ""
+}
+
+test "samples alimentan el analisis real" {
+    let access = access_report(sample_access(NOW_MS))
+    assert access.lines == 520
+    assert access.parsed == 520
+    assert access.ips.len() == 12
+    assert access.c4 > 0
+    let f2b = fail2ban_report(sample_fail2ban(NOW_MS))
+    assert f2b.events > 100
+    assert f2b.bans > 0
+    let csv = csv_report(sample_csv())
+    assert csv.rows == 64
+    assert csv.cols == 7
+}

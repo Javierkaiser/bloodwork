@@ -1,0 +1,257 @@
+namespace bloodwork
+
+// ============================================================
+// Synthetic sample data — same generator as the page always shipped
+// (mulberry32, fixed seeds and sizes), now in Blood.
+// Timestamps are UTC so the output does not depend on the host timezone.
+// ============================================================
+
+@derive(Copy)
+pub struct Rng {
+    pub state: u32,
+}
+
+pub fn rng_new(seed: u32) -> Rng {
+    Rng { state: seed }
+}
+
+/// mulberry32 step: the same float sequence as the original samples.js.
+pub fn rnd(mut r: Rng) -> f64 {
+    r.state = std.u32.wrapping_add(r.state, 0x6D2B79F5)
+    let a = r.state
+    let t1 = std.u32.wrapping_mul(a ^ (a >> 15), a | 1)
+    let t2 = t1 ^ std.u32.wrapping_add(t1, std.u32.wrapping_mul(t1 ^ (t1 >> 7), t1 | 61))
+    let u = t2 ^ (t2 >> 14)
+    u.to_f64() / 4294967296.0
+}
+
+pub fn pick(mut r: Rng, n: u64) -> u64 {
+    (rnd(mut r) * n.to_f64()).to_u64()
+}
+
+pub struct Entry {
+    pub t: i64,
+    pub msg: str,
+}
+
+/// Stable insertion sort by timestamp (keeps the generator order for ties).
+pub fn sort_entries(mut v: Vec<Entry>) {
+    let i: u64 = 1
+    while i < v.len() {
+        let cur = v[i].clone()
+        let j = i
+        while j > 0 && v[j - 1].t > cur.t {
+            v[j] = v[j - 1].clone()
+            j -= 1
+        }
+        v[j] = cur
+        i += 1
+    }
+}
+
+pub fn sample_access(now_ms: i64) -> str {
+    let r = rng_new(20261226)
+    let now_sec = floor_div(now_ms, 1000)
+    let now_min = floor_div(now_sec, 60) * 60
+    let start = now_min - 59 * 60
+    let ips: Vec<str> = []
+    let i: u64 = 0
+    while i < 26 {
+        ips.push("${10 + pick(mut r, 240)}.${pick(mut r, 250)}.${pick(mut r, 250)}.${1 + pick(mut r, 250)}")
+        i += 1
+    }
+    ips.push("198.51.100.7")
+    ips.push("198.51.100.23")
+    ips.push("203.0.113.44")
+    ips.push("203.0.113.9")
+    ips.push("203.0.113.77")
+    let paths: Vec<str> = ["/", "/products", "/products/category/desks", "/products/category/chairs", "/cart", "/checkout", "/about", "/contact", "/blog/2026-workspace-trends", "/api/v1/quote", "/assets/app.js", "/assets/styles.css", "/robots.txt", "/sitemap.xml", "/search?q=desk", "/login"]
+    let scan: Vec<str> = ["/.env", "/wp-login.php", "/.git/config", "/phpmyadmin/", "/api/v1/../.env", "/vendor/phpunit/phpunit/phpunit", "/.aws/credentials", "/actuator/health", "/server-status"]
+    let uas: Vec<str> = [
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1",
+        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+        "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)",
+        "curl/8.7.1",
+        "python-requests/2.32.3",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36",
+    ]
+    let out = ""
+    let n_line: u64 = 0
+    while n_line < 520 {
+        let t = start + pick(mut r, 3600).to_i64()
+        let rv = rnd(mut r)
+        let ip = ""
+        let method = "GET"
+        let path = ""
+        let status: u64 = 200
+        let bytes: u64 = 0
+        let ua = ""
+        if rv < 0.09 {
+            ip = ips[ips.len() - 3 + pick(mut r, 2)].clone()
+            path = scan[pick(mut r, scan.len())].clone()
+            status = 404
+            bytes = 180 + pick(mut r, 90)
+            ua = if rnd(mut r) < 0.5 { "curl/8.7.1" } else { "python-requests/2.32.3" }
+        } else if rv < 0.12 {
+            ip = ips[ips.len() - 1].clone()
+            method = "POST"
+            path = "/api/v1/quote"
+            if rnd(mut r) < 0.6 {
+                status = 500
+                bytes = 96
+            } else {
+                status = 200
+                bytes = 1220
+            }
+            ua = "python-requests/2.32.3"
+        } else {
+            let heavy = rnd(mut r) < 0.4
+            let edge = std.f64.pow(rnd(mut r), 1.6) * (ips.len() - 5).to_f64()
+            ip = ips[edge.to_u64()].clone()
+            let pool: u64 = if heavy { 6 } else { paths.len() }
+            path = paths[pick(mut r, pool)].clone()
+            if path.starts_with("/assets") {
+                bytes = 40000 + pick(mut r, 90000)
+            } else if path.starts_with("/api") {
+                bytes = 500 + pick(mut r, 1500)
+            } else if path == "/" {
+                bytes = 5200
+            } else {
+                bytes = 9000 + pick(mut r, 16000)
+            }
+            if rnd(mut r) < 0.05 {
+                status = 304
+            } else if rnd(mut r) < 0.03 {
+                status = 301
+            } else {
+                status = 200
+            }
+            ua = uas[pick(mut r, uas.len())].clone()
+        }
+        let proto = if rnd(mut r) < 0.7 { "2.0" } else { "1.1" }
+        out.push("${ip} - - [${fmt_apache_stamp(t)}] \"${method} ${path} HTTP/${proto}\" ${status} ${bytes} \"-\" \"${ua}\"\n")
+        n_line += 1
+    }
+    out
+}
+
+pub fn sample_fail2ban(now_ms: i64) -> str {
+    let r = rng_new(77123)
+    let jails: Vec<str> = ["sshd", "nginx-botsearch", "postfix-sasl"]
+    let attackers: Vec<str> = ["203.0.113.9", "203.0.113.77", "198.51.100.23", "192.0.2.15", "192.0.2.88", "192.0.2.201", "198.51.100.7"]
+    let entries: Vec<Entry> = []
+    let i: u64 = 0
+    while i < 140 {
+        let t = now_ms - pick(mut r, 6 * 3600 * 1000).to_i64()
+        let jail = jails[pick(mut r, jails.len())].clone()
+        let edge = std.f64.pow(rnd(mut r), 1.2) * attackers.len().to_f64()
+        let ip = attackers[edge.to_u64()].clone()
+        let kind = rnd(mut r)
+        let msg = ""
+        if kind < 0.55 {
+            msg = "fail2ban.filter         [1749]: INFO    [${jail}] Found ${ip} - ${fmt_iso_datetime(floor_div(t, 1000))}"
+        } else if kind < 0.78 {
+            msg = "fail2ban.actions        [1749]: NOTICE  [${jail}] Ban ${ip}"
+        } else {
+            msg = "fail2ban.actions        [1749]: NOTICE  [${jail}] Unban ${ip}"
+        }
+        entries.push(Entry { t: t, msg: msg })
+        i += 1
+    }
+    entries.push(Entry {
+        t: now_ms - 3600 * 1000,
+        msg: "fail2ban.server         [1749]: INFO    rollover performed on /var/log/fail2ban.log",
+    })
+    sort_entries(mut entries)
+    let out = ""
+    for e in entries {
+        out.push("${fmt_iso_datetime(floor_div(e.t, 1000))},${pad3(pick(mut r, 999))} ${e.msg}\n")
+    }
+    out
+}
+
+const SAMPLE_CERTS: str = """
+-----BEGIN CERTIFICATE-----
+MIIBtzCCAV2gAwIBAgIUPZo6cEETJlnpukJ8TDQ0W1BKb8QwCgYIKoZIzj0EAwIw
+MTEYMBYGA1UEAwwPYXBpLmV4YW1wbGUuZGV2MRUwEwYDVQQKDAxFeGFtcGxlIExh
+YnMwHhcNMjYxMjI2MTg0NzM5WhcNMjcwMTA2MTg0NzM5WjAxMRgwFgYDVQQDDA9h
+cGkuZXhhbXBsZS5kZXYxFTATBgNVBAoMDEV4YW1wbGUgTGFiczBZMBMGByqGSM49
+AgEGCCqGSM49AwEHA0IABKsGlLOZZtFGtNyuzPmzwRmGeDDSN9ruxrFucO/HgqQe
+rNDZexR04Y/N2J22ffcmjm/gy0tbncD4EtaA9hiol0ujUzBRMB0GA1UdDgQWBBQy
+zlj+MtUDS1wpCNoGJ4uiAoarAzAfBgNVHSMEGDAWgBQyzlj+MtUDS1wpCNoGJ4ui
+AoarAzAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIGY1tZsp/Thu
+XWnEpggDvJ+dklPBlhKrEtZ2SyQYSxJeAiEA0zdT29e3Zp9Oc8h3gsgfI3FaIXTi
+GfScZQ19ZUSNcps=
+-----END CERTIFICATE-----
+-----BEGIN CERTIFICATE-----
+MIIBtzCCAV2gAwIBAgIUVmPIrPE0+BHptuBpGC8W//Ma7R4wCgYIKoZIzj0EAwIw
+MTEYMBYGA1UEAwwPd3d3LmV4YW1wbGUuZGV2MRUwEwYDVQQKDAxFeGFtcGxlIExh
+YnMwHhcNMjYxMjI2MTg0NzM5WhcNMjcwMzMxMTg0NzM5WjAxMRgwFgYDVQQDDA93
+d3cuZXhhbXBsZS5kZXYxFTATBgNVBAoMDEV4YW1wbGUgTGFiczBZMBMGByqGSM49
+AgEGCCqGSM49AwEHA0IABFJ8Y0t346wHId+UjPvUPSvJyHydIGcSwpEuW9C6K0RL
+TJCwzKtwDxaNpwdnxNkOPachWuaTQd1QmdGKI5rANuGjUzBRMB0GA1UdDgQWBBSW
+hlIq50VimbPMHO4pHZT9r/H+ATAfBgNVHSMEGDAWgBSWhlIq50VimbPMHO4pHZT9
+r/H+ATAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIHfr8uHbNyrZ
+oof2cP80XkaeKLKXb8i1PcrJMOvIkqKGAiEA0lpzKDSClKKv3ax48DDLNX7vGsoo
+QkGLF1/U+ymk1OA=
+-----END CERTIFICATE-----
+"""
+
+pub fn sample_certs() -> str {
+    "${SAMPLE_CERTS}\n"
+}
+
+fn index_of(v: Vec<str>, s: str) -> u64 {
+    let i: u64 = 0
+    while i < v.len() {
+        if v[i] == s {
+            return i
+        }
+        i += 1
+    }
+    0
+}
+
+pub fn sample_csv() -> str {
+    let r = rng_new(4242)
+    let products: Vec<str> = ["Standing desk", "Ergonomic chair", "Desk mat", "Monitor arm", "Lamp", "Drawer unit", "Cable tray"]
+    let prices: Vec<u64> = [199, 349, 29, 79, 45, 120, 18]
+    let countries: Vec<str> = ["AR", "AR", "AR", "UY", "CL", "BR", "MX"]
+    let base = days_from_civil(2026, 10, 20) * 86400
+    let out = "id,date,product,units,unit_price,country,notes\n"
+    let i: u64 = 1
+    while i <= 64 {
+        let t = base + (i * 6 * 3600).to_i64()
+        let prod = products[pick(mut r, products.len())].clone()
+        let units = 1 + pick(mut r, 6)
+        let price = prices[index_of(products, prod)] + pick(mut r, 6) * 10
+        let country = countries[pick(mut r, countries.len())].clone()
+        let notes = if rnd(mut r) < 0.25 {
+            ""
+        } else if rnd(mut r) < 0.5 {
+            "gift wrap"
+        } else {
+            "express"
+        }
+        out.push("${i},${fmt_iso_date(t)},\"${prod}\",${units},${price},${country},${notes}\n")
+        i += 1
+    }
+    out
+}
+
+/// Sample text for a tool key (`access`, `fail2ban`, `certs`, `csv`).
+pub fn sample_for(tool: str, now_ms: i64) -> str {
+    if tool == "access" {
+        sample_access(now_ms)
+    } else if tool == "fail2ban" {
+        sample_fail2ban(now_ms)
+    } else if tool == "certs" {
+        sample_certs()
+    } else if tool == "csv" {
+        sample_csv()
+    } else {
+        ""
+    }
+}

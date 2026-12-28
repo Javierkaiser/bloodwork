@@ -1,0 +1,63 @@
+namespace bloodwork
+
+// ============================================================
+// Tool metadata: the copy, drop hints and export names the page shows.
+// ============================================================
+
+pub struct ToolInfo {
+    pub key: str,
+    pub title: str,
+    pub sub: str,
+    pub drop_title: str,
+    pub drop_hint: str,
+    pub export_name: str,
+}
+
+pub fn tool_info(key: str) -> ToolInfo {
+    if key == "fail2ban" {
+        ToolInfo {
+            key: "fail2ban",
+            title: "Fail2ban",
+            sub: "fail2ban.log — bans, unbans and findings per jail, plus the most persistent offenders.",
+            drop_title: "Drop your fail2ban.log here",
+            drop_hint: "or click to browse · /var/log/fail2ban.log",
+            export_name: "bloodwork-fail2ban.json",
+        }
+    } else if key == "certs" {
+        ToolInfo {
+            key: "certs",
+            title: "Certificates",
+            sub: "Paste or drop PEM certificates — subject, issuer, validity window and days remaining.",
+            drop_title: "Drop PEM certificates here",
+            drop_hint: "or click to browse · fullchain.pem / cert.pem",
+            export_name: "bloodwork-certs.json",
+        }
+    } else if key == "csv" {
+        ToolInfo {
+            key: "csv",
+            title: "CSV",
+            sub: "Delimiter sniffing, column typing and quick statistics for any CSV or TSV file.",
+            drop_title: "Drop a CSV file here",
+            drop_hint: "or click to browse · .csv .tsv — comma, semicolon or tab",
+            export_name: "bloodwork-csv.json",
+        }
+    } else {
+        ToolInfo {
+            key: "access",
+            title: "Access log",
+            sub: "Apache / Nginx combined format — traffic, statuses, top talkers and a per-minute timeline.",
+            drop_title: "Drop your access log here",
+            drop_hint: "or click to browse · .log .txt — large files welcome",
+            export_name: "bloodwork-access.json",
+        }
+    }
+}
+
+pub fn tool_list() -> Vec<ToolInfo> {
+    let v: Vec<ToolInfo> = []
+    v.push(tool_info("access"))
+    v.push(tool_info("fail2ban"))
+    v.push(tool_info("certs"))
+    v.push(tool_info("csv"))
+    v
+}

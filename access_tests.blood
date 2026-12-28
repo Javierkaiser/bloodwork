@@ -1,0 +1,46 @@
+namespace bloodwork
+
+test "parse_access lee linea combinada" {
+    let line = "1.2.3.4 - - [22/Dec/2026:05:40:10 +0000] \"GET /x/y HTTP/2.0\" 200 25782 \"-\" \"Mozilla/5.0\""
+    let p = parse_access(line)
+    assert p is .Some(_)
+    let h = p.unwrap_or(Hit { ip: "", day: "", minute: "", method: "", path: "", status: "", bytes: 0, ua: "" })
+    assert h.ip == "1.2.3.4"
+    assert h.day == "2026-12-22"
+    assert h.minute == "05:40"
+    assert h.method == "GET"
+    assert h.path == "/x/y"
+    assert h.status == "200"
+    assert h.bytes == 25782
+    assert h.ua == "Mozilla/5.0"
+    assert parse_access("basura") is .None
+}
+
+test "access_json resume y arma timeline" {
+    let text = "1.1.1.1 - - [22/Dec/2026:05:40:10 +0000] \"GET /a HTTP/2.0\" 200 10 \"-\" \"ua1\"\n1.1.1.1 - - [22/Dec/2026:05:41:01 +0000] \"GET /b HTTP/2.0\" 404 20 \"-\" \"ua1\"\n2.2.2.2 - - [22/Dec/2026:06:00:00 +0000] \"POST /a HTTP/2.0\" 500 30 \"-\" \"ua2\"\n"
+    let j = access_json(text)
+    assert j.contains("\"lines\":3")
+    assert j.contains("\"parsed\":3")
+    assert j.contains("[\"404\",1]")
+    assert j.contains("[\"1.1.1.1\",2]")
+    assert j.contains("[\"2026-12-22T05:40\",1]")
+    assert j.contains("\"bytes\":60")
+}
+
+test "access_report llena los campos que usa la UI" {
+    let text = "1.1.1.1 - - [22/Dec/2026:05:40:10 +0000] \"GET /a HTTP/2.0\" 200 10 \"-\" \"ua\"\n1.1.1.1 - - [22/Dec/2026:05:40:59 +0000] \"GET /gone HTTP/2.0\" 404 5 \"-\" \"ua\"\n"
+    let r = access_report(text)
+    assert r.lines == 2
+    assert r.parsed == 2
+    assert r.bytes == 15
+    assert r.c4 == 1
+    assert r.ips.len() == 1
+    assert r.ips[0].name == "1.1.1.1"
+    assert r.ips[0].n == 2
+    assert r.notfound.len() == 1
+    assert r.notfound[0].name == "/gone"
+    assert r.timeline.len() == 1
+    assert r.timeline[0].key == "2026-12-22T05:40"
+    assert r.timeline[0].n == 2
+    assert r.buckets == 1
+}

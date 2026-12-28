@@ -1,0 +1,20 @@
+namespace bloodwork
+
+test "certificado de prueba" {
+    let pem = "-----BEGIN CERTIFICATE-----\nMIIB4TCCAYugAwIBAgIUJ6HwnR6qU0x8k5N0yT0Jy4yGp4AwDQYJKoZIhvcNAQEL\nBQAwFjEUMBIGA1UEAwwLZXhhbXBsZS5jb20wHhcNMjYwMTAxMDAwMDAwWhcNMjcwMTAx\nMDAwMDAwWjAWMRQwEgYDVQQDDAtleGFtcGxlLmNvbTBZMBMGByqGSM49AgEGCCqG\nSM49AwEHA0IABJ6f0m1mCx1m1HmQbGj1m1F5m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1\nm1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m1m\n-----END CERTIFICATE-----\n"
+    // Un PEM truncado no debe tumbar el parser: devuelve lista vacia o parcial.
+    let j = certs_json(pem)
+    assert j.contains("\"tool\":\"cert\"")
+    assert j.contains("\"certs\":[")
+}
+
+test "certs_report cuenta invalidos" {
+    let r = certs_report("no pem here")
+    assert r.count == 0
+    assert r.certs.len() == 0
+    assert r.errors == 0
+    let bad = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+    let b = certs_report(bad)
+    assert b.count == 0
+    assert b.errors == 1
+}

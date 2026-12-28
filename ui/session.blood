@@ -1,0 +1,159 @@
+namespace bloodwork
+
+// ============================================================
+// Session state: active tool, status line, paste box, last result.
+// The state is serialized with std.json into the caller's session block,
+// so the wasm module keeps no globals (Blood has none).
+// ============================================================
+
+@derive(std.Json)
+pub enum ResultData {
+    Empty,
+    Access(AccessReport),
+    Fail2ban(Fail2banReport),
+    Certs(CertsReport),
+    Csv(CsvReport),
+}
+
+@derive(std.Json)
+pub struct Session {
+    pub tool: str,
+    pub now_ms: i64,
+    pub status: str,
+    pub status_err: bool,
+    pub paste_open: bool,
+    pub paste_text: str,
+    pub focus_paste: bool,
+    pub over: bool,
+    pub result: ResultData,
+}
+
+pub fn session_new(now_ms: i64) -> Session {
+    Session {
+        tool: "access",
+        now_ms: now_ms,
+        status: "Waiting for a file.",
+        status_err: false,
+        paste_open: false,
+        paste_text: "",
+        focus_paste: false,
+        over: false,
+        result: .Empty,
+    }
+}
+
+pub fn result_html(move r: ResultData, now_sec: i64) -> str {
+    match r {
+        .Empty => "",
+        .Access(a) => render_access(a),
+        .Fail2ban(f) => render_fail2ban(f),
+        .Certs(c) => render_certs(c, now_sec),
+        .Csv(c) => render_csv(c),
+    }
+}
+
+pub fn session_analyze(mut s: Session, text: str, label: str) {
+    if text.trim().len() == 0 {
+        s.status = "The file is empty."
+        s.status_err = true
+        return
+    }
+    let t0 = std.perf.now_ns()
+    if s.tool == "access" {
+        s.result = .Access(access_report(text))
+    } else if s.tool == "fail2ban" {
+        s.result = .Fail2ban(fail2ban_report(text))
+    } else if s.tool == "certs" {
+        s.result = .Certs(certs_report(text))
+    } else if s.tool == "csv" {
+        s.result = .Csv(csv_report(text))
+    } else {
+        s.result = .Empty
+    }
+    let ns = std.perf.now_ns() - t0
+    let ms = ns.to_f64() / 1000000.0
+    let lines: u64 = 0
+    for line in text.lines() {
+        if line.trim().len() > 0 {
+            lines += 1
+        }
+    }
+    let kb = text.len().to_f64() / 1024.0
+    s.status = "${n(lines)} lines · ${fixed(kb, 1)} kB · analyzed in ${fixed(ms, 1)} ms · ${label}"
+    s.status_err = false
+}
+
+/// Applies one UI action. Returns false when the page HTML cannot change.
+pub fn session_apply(mut s: Session, action: str, arg: str, input: str) -> bool {
+    if action == "tool" {
+        if arg == s.tool {
+            return false
+        }
+        s.tool = arg.clone()
+        s.result = .Empty
+        s.status = "Waiting for a file."
+        s.status_err = false
+        return true
+    }
+    if action == "sample" {
+        let text = sample_for(s.tool, s.now_ms)
+        session_analyze(mut s, text, "sample data")
+        return true
+    }
+    if action == "input" {
+        session_analyze(mut s, input, arg)
+        return true
+    }
+    if action == "paste:toggle" {
+        s.paste_open = !s.paste_open
+        s.focus_paste = s.paste_open
+        return true
+    }
+    if action == "paste:open" {
+        s.paste_open = true
+        s.focus_paste = true
+        return true
+    }
+    if action == "paste:close" {
+        if !s.paste_open {
+            return false
+        }
+        s.paste_open = false
+        return true
+    }
+    if action == "paste:run" {
+        s.paste_text = input.clone()
+        s.focus_paste = false
+        session_analyze(mut s, input, "pasted text")
+        return true
+    }
+    if action == "paste:type" {
+        s.paste_text = input.clone()
+        return false
+    }
+    if action == "drop:over" {
+        if s.over {
+            return false
+        }
+        s.over = true
+        return true
+    }
+    if action == "drop:leave" {
+        if !s.over {
+            return false
+        }
+        s.over = false
+        return true
+    }
+    if action == "file:too_large" {
+        s.status = "The file is too large for the browser buffer."
+        s.status_err = true
+        return true
+    }
+    if action == "file:error" {
+        s.status = "Could not read the file."
+        s.status_err = true
+        return true
+    }
+    false
+}

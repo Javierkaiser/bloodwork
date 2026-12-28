@@ -1,0 +1,147 @@
+namespace bloodwork
+
+const NOW: i64 = 1798459200
+
+test "cards escapa y omite el subtitulo vacio" {
+    let items: Vec<Card> = []
+    items.push(card("Rows", n(1234), ""))
+    items.push(card("Na<me", "v", "a & b"))
+    let html = cards(items)
+    assert html == "<div class=\"cards\"><div class=\"card\"><div class=\"k\">Rows</div><div class=\"v\">1,234</div></div><div class=\"card\"><div class=\"k\">Na&lt;me</div><div class=\"v\">v</div><div class=\"s\">a &amp; b</div></div></div>"
+}
+
+test "rank_list vacio y con filas" {
+    let empty: Vec<Count> = []
+    assert rank_list(empty, 1, 10) == "<div class=\"hint\">Sin datos</div>"
+    let rows: Vec<Count> = []
+    rows.push(Count { name: "a\"b", n: 50 })
+    rows.push(Count { name: "c", n: 100 })
+    let html = rank_list(rows, 200, 1)
+    // solo la primera fila por el limite
+    assert html.contains("<div class=\"rank\">")
+    assert html.contains("title=\"a&quot;b\">a&quot;b</span>")
+    assert html.contains("<span class=\"n\">50<small>25.0%</small></span>")
+    assert !html.contains(">c<")
+    assert html.contains("width:100.0%")
+}
+
+test "timeline vacio y con buckets" {
+    let empty: Vec<Bucket> = []
+    assert timeline(empty) == ""
+    let b: Vec<Bucket> = []
+    b.push(Bucket { key: "2026-12-28T05:40", n: 2 })
+    b.push(Bucket { key: "2026-12-28T05:41", n: 4 })
+    b.push(Bucket { key: "2026-12-28T05:42", n: 1 })
+    let html = timeline(b)
+    assert html.contains("<h3>Requests per minute <span>2026-12-28 05:40 → 2026-12-28 05:42 · peak 4 at 05:41</span></h3>")
+    assert html.contains("title=\"2026-12-28T05:40 · 2 req\"")
+    assert html.contains("height:50.0%")
+    // el minimo es 3%; aca 1 sobre 4 da 25%
+    assert html.contains("height:25.0%")
+    assert html.contains("<div class=\"timeline\">")
+}
+
+test "render_access con el sample real" {
+    let r = access_report(sample_access(1798459200000))
+    let c4 = r.c4
+    let html = render_access(r.clone())
+    assert html.starts_with("<div class=\"cards\"><div class=\"card\"><div class=\"k\">Lines</div><div class=\"v\">520</div><div class=\"s\">520 parsed · 0 skipped</div>")
+    assert html.contains("<div class=\"k\">Bandwidth</div>")
+    assert html.contains("<div class=\"k\">4xx responses</div><div class=\"v\">${n(c4)}</div>")
+    assert html.contains("Requests per minute <span>")
+    assert html.contains("Top clients <span>requests</span>")
+    assert html.contains("Top paths <span>requests</span>")
+    assert html.contains("Not found (404) <span>paths</span>")
+    assert html.contains("Status codes <span>responses</span>")
+    assert html.contains("<h3>Methods</h3>")
+    assert html.contains("<h3>Top user agents</h3>")
+    assert html.contains("<div class=\"rank\">")
+}
+
+test "render_access sin datos muestra guiones" {
+    let empty = access_report("")
+    let html = render_access(empty)
+    assert html.contains("Top client</div><div class=\"v\">0</div><div class=\"s\">—</div>")
+    assert html.contains("Top path</div><div class=\"v\">0</div>")
+    assert html.contains("<div class=\"hint\">Sin datos</div>")
+    assert !html.contains("Requests per minute")
+}
+
+test "render_fail2ban con el sample real" {
+    let r = fail2ban_report(sample_fail2ban(1798459200000))
+    let bans = r.bans
+    let html = render_fail2ban(r.clone())
+    assert html.starts_with("<div class=\"cards\"><div class=\"card\"><div class=\"k\">Events</div><div class=\"v\">${n(r.events)}</div><div class=\"s\">141 log lines</div>")
+    assert html.contains("<div class=\"k\">Still banned</div>")
+    assert html.contains("<th>Jail</th><th class=\"num\">Found</th><th class=\"num\">Bans</th><th class=\"num\">Unbans</th>")
+    assert html.contains("<td class=\"mono\">sshd</td>")
+    assert html.contains("Per jail")
+    assert html.contains("<h3>Most banned IPs <span>bans</span></h3>")
+    assert html.contains("<div class=\"rank\">")
+    assert bans > 0
+}
+
+test "render_fail2ban sin jails" {
+    let r = fail2ban_report("")
+    let html = render_fail2ban(r)
+    assert html.contains("<div class=\"hint\">Sin jails en este log</div>")
+    assert html.contains("<div class=\"k\">Events</div><div class=\"v\">0</div><div class=\"s\">0 log lines</div>")
+}
+
+test "render_certs con expired / warn / ok" {
+    let certs: Vec<Cert> = []
+    certs.push(Cert { cn: "ok.example", issuer: "R3", before: 1790000000, after: 1803643200 })
+    certs.push(Cert { cn: "gone.example", issuer: "R3", before: 1790000000, after: 1798000000 })
+    certs.push(Cert { cn: "soon.example", issuer: "R3", before: 1790000000, after: 1799323200 })
+    let r = CertsReport { certs: certs, count: 3, errors: 2 }
+    let html = render_certs(r, NOW)
+    assert html.contains("<div class=\"k\">Certificates</div><div class=\"v\">3</div><div class=\"s\">2 invalid blocks ignored</div>")
+    assert html.contains("<div class=\"k\">Expired</div><div class=\"v\">1</div>")
+    assert html.contains("<div class=\"k\">Expiring &lt; 30d</div><div class=\"v\">1</div>")
+    // next expiry: la vencida es la primera por notAfter
+    assert html.contains("<div class=\"k\">Next expiry</div><div class=\"v\">23 Dec 2026</div><div class=\"s\">gone.example</div>")
+    assert html.contains("soonest expiry first")
+    assert html.contains("<div class=\"cn\">gone.example</div>")
+    assert html.contains("<span class=\"badge bad\">expired 6d ago</span><span class=\"days\">✕</span>")
+    assert html.contains("<span class=\"badge warn\">10 days left</span><span class=\"days\">10</span>")
+    assert html.contains("<span class=\"badge ok\">60 days left</span><span class=\"days\">60</span>")
+    assert html.contains("<span>from 21 Sep 2026</span><span>to 26 Feb 2027</span>")
+    // ordenadas por vencimiento: gone, soon, ok
+    let ig = html.find("<div class=\"cn\">gone.example") ?? 0
+    let isoon = html.find("<div class=\"cn\">soon.example") ?? 0
+    let iok = html.find("<div class=\"cn\">ok.example") ?? 0
+    assert ig > 0
+    assert ig < isoon
+    assert isoon < iok
+}
+
+test "render_certs sin certificados" {
+    let r = CertsReport { certs: [], count: 0, errors: 3 }
+    let html = render_certs(r, NOW)
+    assert html == "<div class=\"block\"><h3>No certificates found</h3><p class=\"hint\">No valid <code>-----BEGIN CERTIFICATE-----</code> block was found in the input (3 invalid blocks).</p></div>"
+}
+
+test "render_csv con el sample real" {
+    let r = csv_report(sample_csv())
+    let rows = r.rows
+    let html = render_csv(r.clone())
+    assert html.starts_with("<div class=\"cards\"><div class=\"card\"><div class=\"k\">Rows</div><div class=\"v\">${n(rows)}</div></div>")
+    assert html.contains("<div class=\"k\">Columns</div><div class=\"v\">7</div>")
+    assert html.contains("<div class=\"k\">Delimiter</div><div class=\"v\">,</div><div class=\"s\">detected</div>")
+    assert html.contains("<div class=\"k\">Numeric cols</div><div class=\"v\">3</div>")
+    assert html.contains("<h3>Columns <span>inferred types & statistics</span></h3>")
+    assert html.contains("<div class=\"col\"><div class=\"name\"><span>id</span><span class=\"badge ok\">number</span></div>")
+    assert html.contains("<span>min 1 · max 64</span><span>avg 32.5</span>")
+    assert html.contains("<span>top: ")
+    assert html.contains("<span class=\"badge warn\">text</span>")
+}
+
+test "render_csv vacio y delimiter tab" {
+    let empty = csv_report("")
+    let html = render_csv(empty)
+    assert html.contains("<div class=\"k\">Rows</div><div class=\"v\">0</div>")
+    assert html.contains("<div class=\"k\">Numeric cols</div><div class=\"v\">0</div>")
+    let ts = csv_report("a\tb\n1\tx\n")
+    let html2 = render_csv(ts)
+    assert html2.contains("<div class=\"k\">Delimiter</div><div class=\"v\">TAB</div><div class=\"s\">tab-separated</div>")
+}

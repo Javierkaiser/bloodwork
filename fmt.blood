@@ -1,0 +1,200 @@
+namespace bloodwork
+
+// ============================================================
+// Formatting: escaping, numbers, sizes and UTC dates.
+// Everything here is pure so the same helpers serve the wasm UI and the tests.
+// ============================================================
+
+/// HTML-escape text for element content and double-quoted attribute values.
+pub fn esc(s: str) -> str {
+    let out = s.replace("&", "&amp;")
+    out = out.replace("<", "&lt;")
+    out = out.replace(">", "&gt;")
+    out = out.replace("\"", "&quot;")
+    out = out.replace("'", "&#39;")
+    out
+}
+
+/// Integer with `,` thousands separators (en-US grouping).
+pub fn n(x: u64) -> str {
+    let digits = "${x}"
+    let len = digits.len()
+    if len <= 3 {
+        return digits
+    }
+    let out = ""
+    let rem = len
+    for c in digits.chars() {
+        if rem != len && rem % 3 == 0 {
+            out.push(",")
+        }
+        out.push_char(c)
+        rem -= 1
+    }
+    out
+}
+
+pub fn ipow(base: u64, exp: u64) -> u64 {
+    let r: u64 = 1
+    let i: u64 = 0
+    while i < exp {
+        r = r * base
+        i += 1
+    }
+    r
+}
+
+/// Fixed-point decimal with `dec` digits after the dot (half away from zero).
+pub fn fixed(x: f64, dec: u64) -> str {
+    let neg = x < 0.0
+    let ax = if neg { -x } else { x }
+    let scale = ipow(10, dec)
+    let c = std.f64.floor(ax * scale.to_f64() + 0.5).to_u64()
+    let whole = c / scale
+    let frac = c % scale
+    let out = ""
+    if neg && c > 0 {
+        out.push("-")
+    }
+    std.text.push_u64(mut out, whole)
+    if dec > 0 {
+        out.push(".")
+        let fs = "${frac}"
+        let pad = dec - fs.len()
+        let z: u64 = 0
+        while z < pad {
+            out.push("0")
+            z += 1
+        }
+        out.push(fs)
+    }
+    out
+}
+
+/// One-decimal share of a total, with the `%` sign ("0%" when the total is zero).
+pub fn pct(a: u64, b: u64) -> str {
+    if b == 0 {
+        return "0%"
+    }
+    "${fixed(a.to_f64() * 100.0 / b.to_f64(), 1)}%"
+}
+
+/// The shortest text for an f64 without a trailing `.0` (199.0 -> "199", 229.5 -> "229.5").
+pub fn plain(x: f64) -> str {
+    let s = "${x}"
+    if s.ends_with(".0") {
+        s[0..s.len() - 2].clone()
+    } else {
+        s
+    }
+}
+
+pub fn fmt_bytes(b: u64) -> str {
+    if b < 1024 {
+        "${n(b)} B"
+    } else if b < 1048576 {
+        "${fixed(b.to_f64() / 1024.0, 1)} kB"
+    } else if b < 1073741824 {
+        "${fixed(b.to_f64() / 1048576.0, 2)} MB"
+    } else {
+        "${fixed(b.to_f64() / 1073741824.0, 2)} GB"
+    }
+}
+
+/// Floor division for i64 (Blood's `/` truncates toward zero).
+pub fn floor_div(a: i64, b: i64) -> i64 {
+    let q = a / b
+    let r = a % b
+    if r != 0 && ((r < 0) != (b < 0)) { q - 1 } else { q }
+}
+
+@derive(Copy)
+pub struct CivilDate {
+    pub year: i64,
+    pub month: i64,
+    pub day: i64,
+}
+
+/// Days since 1970-01-01 -> calendar date (Howard Hinnant's civil_from_days).
+pub fn civil_from_days(z: i64) -> CivilDate {
+    let z2 = z + 719468
+    let era = if z2 >= 0 { z2 / 146097 } else { (z2 - 146096) / 146097 }
+    let doe = z2 - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let y = yoe + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = mp + if mp < 10 { 3 } else { -9 }
+    CivilDate {
+        year: y + if m <= 2 { 1 } else { 0 },
+        month: m,
+        day: d,
+    }
+}
+
+/// Calendar date -> days since 1970-01-01 (inverse of civil_from_days).
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let yy = y - if m <= 2 { 1 } else { 0 }
+    let era = if yy >= 0 { yy / 400 } else { (yy - 399) / 400 }
+    let yoe = yy - era * 400
+    let mp = m + if m > 2 { -3 } else { 9 }
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+pub fn mon_abbr(m: i64) -> str {
+    if m == 1 { "Jan" }
+    else if m == 2 { "Feb" }
+    else if m == 3 { "Mar" }
+    else if m == 4 { "Apr" }
+    else if m == 5 { "May" }
+    else if m == 6 { "Jun" }
+    else if m == 7 { "Jul" }
+    else if m == 8 { "Aug" }
+    else if m == 9 { "Sep" }
+    else if m == 10 { "Oct" }
+    else if m == 11 { "Nov" }
+    else if m == 12 { "Dec" }
+    else { "?" }
+}
+
+@derive(Copy)
+pub struct ClockTime {
+    pub hour: u64,
+    pub minute: u64,
+    pub second: u64,
+}
+
+/// Seconds within the UTC day.
+pub fn clock_time(epoch: i64) -> ClockTime {
+    let days = floor_div(epoch, 86400)
+    let secs = (epoch - days * 86400).to_u64()
+    ClockTime { hour: secs / 3600, minute: (secs % 3600) / 60, second: secs % 60 }
+}
+
+/// `22 Dec 2026` (UTC), as the page shows expiry dates.
+pub fn fmt_date(epoch: i64) -> str {
+    let d = civil_from_days(floor_div(epoch, 86400))
+    "${pad2(d.day.to_u64())} ${mon_abbr(d.month)} ${d.year}"
+}
+
+/// `2026-12-22` (UTC).
+pub fn fmt_iso_date(epoch: i64) -> str {
+    let d = civil_from_days(floor_div(epoch, 86400))
+    "${d.year}-${pad2(d.month.to_u64())}-${pad2(d.day.to_u64())}"
+}
+
+/// `2026-12-22 05:40:10` (UTC), as fail2ban logs print it.
+pub fn fmt_iso_datetime(epoch: i64) -> str {
+    let t = clock_time(epoch)
+    "${fmt_iso_date(epoch)} ${pad2(t.hour)}:${pad2(t.minute)}:${pad2(t.second)}"
+}
+
+/// `22/Dec/2026:05:40:10 +0000`, as Apache combined logs print it.
+pub fn fmt_apache_stamp(epoch: i64) -> str {
+    let d = civil_from_days(floor_div(epoch, 86400))
+    let t = clock_time(epoch)
+    "${pad2(d.day.to_u64())}/${mon_abbr(d.month)}/${d.year}:${pad2(t.hour)}:${pad2(t.minute)}:${pad2(t.second)} +0000"
+}

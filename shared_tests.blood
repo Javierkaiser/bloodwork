@@ -1,0 +1,33 @@
+namespace bloodwork
+
+test "ranked ordena por conteo" {
+    let m: Map<str, u64> = Map.new()
+    m.insert("a", 2)
+    m.insert("b", 5)
+    let r = ranked(m)
+    assert r.len() == 2
+    assert r[0].name == "b"
+    assert r[0].n == 5
+}
+
+test "top_counts limit y push_counts arma pares" {
+    let m: Map<str, u64> = Map.new()
+    m.insert("a", 2)
+    m.insert("b", 5)
+    m.insert("c", 5)
+    let t = top_counts(m, 2)
+    assert t.len() == 2
+    assert t[0].name == "b"
+    assert t[1].name == "c"
+    let out = ""
+    push_counts(mut out, t)
+    assert out == "[[\"b\",5],[\"c\",5]]"
+}
+
+test "fmt2 y pad" {
+    assert fmt2(3.14159) == "3.14"
+    assert fmt2(36.5) == "36.50"
+    assert fmt2(-2.25) == "-2.25"
+    assert pad3(7) == "007"
+    assert pad2(5) == "05"
+}

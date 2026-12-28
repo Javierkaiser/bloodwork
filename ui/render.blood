@@ -1,0 +1,184 @@
+namespace bloodwork
+
+// ============================================================
+// Result renderers: one per tool, same class names and structure
+// as the original app.js so site/css/app.css keeps working untouched.
+// ============================================================
+
+pub fn render_access(move r: AccessReport) -> str {
+    let total = if r.parsed > 0 { r.parsed } else { 1 }
+    let items: Vec<Card> = []
+    items.push(card("Lines", n(r.lines), "${n(r.parsed)} parsed · ${n(r.skipped)} skipped"))
+    items.push(card("Bandwidth", fmt_bytes(r.bytes), "${n(r.bytes)} bytes"))
+    items.push(card("4xx responses", n(r.c4), "${pct(r.c4, total)} of requests"))
+    items.push(card("5xx responses", n(r.c5), "${pct(r.c5, total)} of requests"))
+    if r.ips.len() > 0 {
+        items.push(card("Top client", n(r.ips[0].n), r.ips[0].name.clone()))
+    } else {
+        items.push(card("Top client", "0", "—"))
+    }
+    if r.paths.len() > 0 {
+        items.push(card("Top path", n(r.paths[0].n), r.paths[0].name.clone()))
+    } else {
+        items.push(card("Top path", "0", "—"))
+    }
+    let nf_total: u64 = 0
+    for c in r.notfound.view_of() {
+        nf_total += c.n
+    }
+    if nf_total == 0 {
+        nf_total = 1
+    }
+    let out = cards(items)
+    out.push(timeline(r.timeline))
+    out.push("<div class=\"grid2\">\n    <div class=\"block\"><h3>Top clients <span>requests</span></h3>")
+    out.push(rank_list(r.ips, total, 10))
+    out.push("</div>\n    <div class=\"block\"><h3>Top paths <span>requests</span></h3>")
+    out.push(rank_list(r.paths, total, 10))
+    out.push("</div>\n  </div>")
+    out.push("<div class=\"grid2\">\n    <div class=\"block\"><h3>Not found (404) <span>paths</span></h3>")
+    out.push(rank_list(r.notfound, nf_total, 10))
+    out.push("</div>\n    <div class=\"block\"><h3>Status codes <span>responses</span></h3>")
+    out.push(rank_list(r.statuses, total, 10))
+    out.push("</div>\n  </div>")
+    out.push("<div class=\"grid2\">\n    <div class=\"block\"><h3>Methods</h3>")
+    out.push(rank_list(r.methods, total, 8))
+    out.push("</div>\n    <div class=\"block\"><h3>Top user agents</h3>")
+    out.push(rank_list(r.uas, total, 8))
+    out.push("</div>\n  </div>")
+    out
+}
+
+pub fn render_fail2ban(move r: Fail2banReport) -> str {
+    let total = if r.bans > 0 { r.bans } else { 1 }
+    let items: Vec<Card> = []
+    items.push(card("Events", n(r.events), "${n(r.lines)} log lines"))
+    items.push(card("Found", n(r.found), ""))
+    items.push(card("Bans", n(r.bans), ""))
+    items.push(card("Unbans", n(r.unbans), ""))
+    items.push(card("Still banned", n(r.active), "open bans at end of log"))
+    let rows = ""
+    if r.jails.len() > 0 {
+        rows.push("<table class=\"tbl\"><thead><tr><th>Jail</th><th class=\"num\">Found</th><th class=\"num\">Bans</th><th class=\"num\">Unbans</th></tr></thead><tbody>")
+        for j in r.jails.view_of() {
+            rows.push("<tr><td class=\"mono\">")
+            rows.push(esc(j.name))
+            rows.push("</td><td class=\"num\">${n(j.found)}</td><td class=\"num\">${n(j.bans)}</td><td class=\"num\">${n(j.unbans)}</td></tr>")
+        }
+        rows.push("</tbody></table>")
+    } else {
+        rows.push("<div class=\"hint\">Sin jails en este log</div>")
+    }
+    let out = cards(items)
+    out.push("<div class=\"grid2\"><div class=\"block\"><h3>Per jail</h3>")
+    out.push(rows)
+    out.push("</div><div class=\"block\"><h3>Most banned IPs <span>bans</span></h3>")
+    out.push(rank_list(r.ips, total, 10))
+    out.push("</div></div>")
+    out
+}
+
+pub fn render_certs(move r: CertsReport, now_sec: i64) -> str {
+    if r.certs.len() == 0 {
+        let empty = "<div class=\"block\"><h3>No certificates found</h3><p class=\"hint\">No valid <code>-----BEGIN CERTIFICATE-----</code> block was found in the input (${n(r.errors)} invalid blocks).</p></div>"
+        return empty
+    }
+    let sorted = r.certs.clone()
+    sorted.sort_by { a, b =>
+        match a.after.cmp(b.after) {
+            .Equal => a.cn.cmp(b.cn),
+            o => o,
+        }
+    }
+    let exp: u64 = 0
+    let warn: u64 = 0
+    for c in sorted.view_of() {
+        if c.after < now_sec {
+            exp += 1
+        } else if c.after - now_sec < 30 * 86400 {
+            warn += 1
+        }
+    }
+    let note = if r.errors > 0 { "${r.errors} invalid blocks ignored" } else { "PEM blocks parsed" }
+    let next_s = if sorted[0].cn.len() > 0 { sorted[0].cn.clone() } else { "—" }
+    let items: Vec<Card> = []
+    items.push(card("Certificates", n(r.count), note))
+    items.push(card("Expired", n(exp), ""))
+    items.push(card("Expiring < 30d", n(warn), ""))
+    items.push(card("Next expiry", fmt_date(sorted[0].after), next_s))
+    let out = cards(items)
+    out.push("<div class=\"block\"><h3>Certificates <span>soonest expiry first</span></h3><div class=\"cert-grid\">")
+    for c in sorted.view_of() {
+        let days = floor_div(c.after - now_sec, 86400)
+        let state = if days < 0 { "bad" } else if days < 30 { "warn" } else { "ok" }
+        let label = ""
+        if days < 0 {
+            let ago = -days
+            label = "expired ${ago}d ago"
+        } else {
+            label = "${days} days left"
+        }
+        let cn = if c.cn.len() > 0 { c.cn.clone() } else { "(no CN)" }
+        let issuer = if c.issuer.len() > 0 { c.issuer.clone() } else { "unknown" }
+        out.push("<div class=\"cert\">\n        <div class=\"cn\">")
+        out.push(esc(cn))
+        out.push("</div>\n        <div class=\"issuer\">issued by ")
+        out.push(esc(issuer))
+        out.push("</div>\n        <div class=\"dates\"><span>from ${fmt_date(c.before)}</span><span>to ${fmt_date(c.after)}</span></div>\n        <div class=\"cert-foot\"><span class=\"badge ${state}\">${label}</span><span class=\"days\">")
+        if days < 0 {
+            out.push("✕")
+        } else {
+            out.push("${days}")
+        }
+        out.push("</span></div>\n      </div>")
+    }
+    out.push("</div></div>")
+    out
+}
+
+pub fn render_csv(move r: CsvReport) -> str {
+    let numeric: u64 = 0
+    for c in r.columns.view_of() {
+        if c.typ == "number" {
+            numeric += 1
+        }
+    }
+    let delim_v = if r.delimiter == "\t" { "TAB" } else if r.delimiter == ";" { ";" } else { "," }
+    let delim_s = if r.delimiter == "\t" { "tab-separated" } else { "detected" }
+    let items: Vec<Card> = []
+    items.push(card("Rows", n(r.rows), ""))
+    items.push(card("Columns", n(r.cols), ""))
+    items.push(card("Delimiter", delim_v, delim_s))
+    items.push(card("Numeric cols", n(numeric), ""))
+    let out = cards(items)
+    out.push("<div class=\"block\"><h3>Columns <span>inferred types & statistics</span></h3><div class=\"col-grid\">")
+    for c in r.columns.view_of() {
+        let badge = if c.typ == "number" { "ok" } else if c.typ == "empty" { "dim" } else { "warn" }
+        let meta = "<span>${n(c.non_empty)} values · ${n(c.empty)} empty · ${n(c.unique)} unique</span>"
+        if c.typ == "number" {
+            meta.push("<span>min ${plain(c.min)} · max ${plain(c.max)}</span><span>avg ${plain(c.avg)}</span>")
+        }
+        if c.typ == "text" && c.top.len() > 0 {
+            meta.push("<span>top: ")
+            let k: u64 = 0
+            for t in c.top.view_of() {
+                if k < 3 {
+                    if k > 0 {
+                        meta.push(", ")
+                    }
+                    meta.push(esc(t.name))
+                    meta.push(" (${t.n})")
+                }
+                k += 1
+            }
+            meta.push("</span>")
+        }
+        out.push("<div class=\"col\"><div class=\"name\"><span>")
+        out.push(esc(c.name))
+        out.push("</span><span class=\"badge ${badge}\">${c.typ}</span></div><div class=\"meta\">")
+        out.push(meta)
+        out.push("</div></div>")
+    }
+    out.push("</div></div>")
+    out
+}
